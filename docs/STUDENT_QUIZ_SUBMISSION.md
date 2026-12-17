@@ -4,87 +4,31 @@ This document describes the checked-in application and SQL, without asserting th
 
 ## Identity and joining
 
-Student login uses admission number and phone number, rather than a Supabase Auth student account. `js/auth.js` first calls `choice_student_identity(p_admission, p_phone)`. The security-definer RPC searches available rosters in order: `class_7_2026_27`, `hostel_9_class_2026_27`, then `students`. Admission comparison trims and ignores case; phone comparison strips nondigits and compares the last ten digits. The hostel roster uses `ADMIN`, `PH-1`, `STUDENT NAME`, and `CLASS` columns.
+Students sign in through the school SSO with school PIN, admission number and phone ([STUDENT_LOGIN_INTEGRATION.md](../STUDENT_LOGIN_INTEGRATION.md)). The SSO session identifies the Ledger student (`public.students.id`) in one school; the browser keeps no credentials. Every student call goes to `student_sso_private.levelup_student_action` through the SSO (`window.levelupAction`).
 
-The frontend retains a student session, including credentials used for choice RPC calls, in session/local storage. The auth helper also contains a legacy direct-table verification fallback. The choice migration revokes anonymous SELECT on `students` and the hostel roster, so deployments using that migration should use the RPC path.
-
-A quiz access code leads to `quiz.html`; `js/quiz.js` looks up `quizzes` case-insensitively. Choice quizzes require a student session. Regular quizzes derive the name from URL/session/local storage and the admission number from browser storage.
+The lobby calls `open` with the access code to check it and to see whether the student already submitted. `quiz.html` requires a signed-in student for regular and choice quizzes (demo codes such as `DEMO` still run locally without sign-in).
 
 ## Regular quiz attempt
 
-1. Check `student_results` for an existing submission matching quiz ID and case-insensitive student name. This is a browser check, with no database uniqueness constraint enforcing one attempt.
-2. Fetch `quiz_questions` joined with `question_bank(*)`.
-3. Order questions by sections, apply configured/pool randomization, and limit to `question_count`. Option shuffling keeps the original MCQ answer-letter mapping.
-4. In offline mode, verify the start OTP in the browser before revealing the quiz and starting the timer. Otherwise start immediately.
-5. Render the input/editor appropriate to the question type. Answers persist locally; attachment metadata is retained in session storage. Supported practical interfaces include code, HTML, spreadsheet, and block coding tools.
-6. Save the current answer on submission. Timer expiry also triggers submission. Offline mode requires a submit OTP and provides upload retry controls.
-
-The regular timer starts from the configured duration when loaded; it is not a persisted server deadline. Local answer recovery does not provide authoritative timing or enforce one attempt.
+1. `open` returns the quiz settings without answers or OTP values. If the student already submitted, the quiz page says so.
+2. `start` (with the start OTP in offline mode, checked on the server) picks the questions once per student: all linked questions, or a random `question_count` of them when the quiz is a pool or randomized. The chosen question ids and the deadline (now + duration) are stored in the private table `student_sso_private.levelup_attempts`. Starting again (reload, another device) returns the same questions and deadline. Questions come back without `correct_option`.
+3. The browser keeps the section grouping and per-student shuffle, renders each question type, keeps drafts locally and counts down to the server deadline.
+4. Timer expiry or the last "Next" submits.
 
 ### Scoring and writes
 
-The browser awards one point per answer accepted by `isAnswerCorrect`. MCQs compare the first uppercase answer letter. Other automatically checked answers are trimmed, lowercased, stripped of selected punctuation, and whitespace-normalized. HTML, EXCEL, and Block Coding return false for automatic scoring and retain their answers for teacher review.
+`submit` sends question-id → answer (and attachment metadata). On the server, in one transaction:
 
-The submission flow:
+1. Check the attempt exists, the submit OTP (offline mode) and the deadline with 90 seconds' grace.
+2. Score one point per answer accepted by `levelup_is_correct`, a port of `isAnswerCorrect`: MCQs compare the first letter; other automatically checked answers are trimmed, lowercased, stripped of selected punctuation and whitespace-normalized. HTML, EXCEL and Block Coding score 0 and wait for teacher marks.
+3. Insert `student_results` (name and admission number from `public.students`, `school_id`, `student_id`, score, total, JSON snapshot) and one `student_responses` row per question.
+4. Return the score and per-question marks (with the correct option) for the result page.
 
-1. Build a response snapshot for every displayed question, including blanks.
-2. Insert `student_results` with score, total, optional admission number, and the JSON snapshot; require the returned database UUID.
-3. Save a local response-snapshot backup keyed by result ID and latest quiz/name, retaining up to 150 entries.
-4. Insert one `student_responses` row per snapshot item, linked to the result UUID. Marks and AI reasoning start as null.
-5. Cache review data and navigate to `result.html`.
-
-The result insert and response inserts are separate operations. A response-table insert failure is logged and does not stop completion; the result JSON snapshot is the fallback. Older-schema retries omit missing admission/snapshot fields. If both snapshot storage and response rows are unavailable, the full answers may exist only in browser storage. A result write followed by a later failure/retry is not protected by an idempotency key.
-
-### Supabase regular result schema
-
-These reference definitions combine the base tables with the later admission-number addition from `supabase_schema.sql`.
-
-```sql
-create table public.student_results (
-  id uuid default uuid_generate_v4() primary key,
-  quiz_id uuid references public.quizzes(id) on delete cascade not null,
-  student_name text not null,
-  score integer not null,
-  total_questions integer not null,
-  response_snapshot jsonb not null default '[]'::jsonb,
-  completed_at timestamptz default timezone('utc'::text, now()) not null
-);
-alter table public.student_results add column if not exists admission_number text;
-
-create table public.student_responses (
-  id uuid default uuid_generate_v4() primary key,
-  quiz_id uuid references public.quizzes(id) on delete cascade not null,
-  student_result_id uuid references public.student_results(id) on delete cascade,
-  student_name text not null,
-  question_text text not null,
-  question_bank_id uuid references public.question_bank(id) on delete cascade,
-  student_answer text not null,
-  question_type text not null default 'MCQ',
-  marks_assigned integer,
-  ai_reasoning text,
-  created_at timestamptz default timezone('utc'::text, now()) not null
-);
-```
-
-Snapshot item shape:
-
-```json
-{
-  "quiz_id": "quiz-uuid",
-  "question_bank_id": "question-uuid",
-  "question_text": "What is 2 + 2?",
-  "student_answer": "B",
-  "attachments": [],
-  "question_type": "MCQ",
-  "question_order": 1
-}
-```
-
-`question_order` and `attachments` are in the JSON snapshot, not columns in the checked-in `student_responses` table. The per-response insert does not send them. Attachments use the `quiz-attachments` storage bucket; the base SQL supplies object policies but does not create the bucket.
+`student_results` is unique on `(quiz_id, student_id)`: a second submit returns the saved result and stores nothing. The browser keeps a local copy of the answers until the upload succeeds.
 
 ## Choice quiz attempt and submission
 
-Choice quizzes use `choice_student_action(p_action, p_admission, p_phone, p_payload)`. Credentials are checked inside the RPC on every call. They do not write regular `student_results` or `student_responses`.
+Choice quizzes use the same `levelup_student_action` (`start`, `submit`, `review`, `vote`, `history`) with the logic of the older `choice_student_action`, keyed by the session's `student_id` instead of admission + phone sent by the browser. They do not write regular `student_results` or `student_responses`.
 
 - `start`: validate any start OTP, create or resume one attempt per quiz/admission, randomly assign a zero-based paper index, and set a server deadline. Return a one-based paper number, deadline, server time, and questions with `correct_option` removed. Submitted, closed, and expired attempts return corresponding state.
 - The browser restores answers/skips locally and uses the returned deadline for its countdown.
@@ -137,33 +81,17 @@ create table if not exists public.choice_teacher_votes (
 
 `choice_answer_counts` aggregates peer/teacher reactions. `choice_grades` calculates attempted count and binary grades. Each answer uses teacher mark first, then a peer-majority mark if peer votes exist, then automatic `offline_mark`. The attempt grade is the maximum of these effective answer marks, not a sum or percentage. Peer ties produce 0. Bonus is the sum of upvotes minus downvotes, with teacher reactions included. Teacher reactions and teacher marks are separate operations.
 
-## Identity schema and setup caveat
+## Identity schema
 
-The base SQL defines the following standard roster:
-
-```sql
-create table if not exists public.students (
-  id uuid default uuid_generate_v4() primary key,
-  admission_number text not null unique,
-  phone_number text not null,
-  name text not null,
-  email text,
-  grade_or_class text,
-  created_at timestamptz default timezone('utc'::text, now()) not null
-);
-create index if not exists idx_students_admission_phone
-  on public.students (admission_number, phone_number);
-```
-
-The same base file later attempts to create `public.students` as a view over `hostel_9_class_2026_27`, after creating it as a table. These are alternative roster models and cannot both occupy the same relation name. The hostel table is assumed to exist; its DDL is not included. `class_7_2026_27` is referenced by the identity RPC but likewise has no table definition in these schema files. Resolve the roster choice before treating the base SQL as an executable fresh-install script.
+Students are the Ledger's `public.students` (`school_id`, `id`, `admission_number`, `phone_e164`, `name`, `status`, class/section). The quiz repo's own `students` table/view and the `class_7_2026_27` / hostel rosters are not used with SSO; migration 005 does not create them. `student_results`, `student_responses` and `choice_attempts` carry `school_id` and `student_id` (references `public.students(id)`), named so later activities can join on them.
 
 ## RLS and data-access boundaries
 
-- Regular results allow public INSERT and SELECT. Teachers can UPDATE results for their own quizzes.
-- Regular responses allow public INSERT; the authenticated `FOR ALL` policy permits all authenticated users to manage response rows, without teacher ownership scoping.
-- Regular scores, OTP validation, and duplicate-attempt checks are browser-controlled. The public question read path includes model answers. These are current implementation limits, not server-enforced assessment guarantees.
-- Choice tables and aggregate views have direct access revoked from public/anonymous/authenticated roles. RLS is enabled on choice tables. Student RPCs are granted to anon and authenticated roles; teacher RPCs require authentication and verify quiz ownership.
-- Storage policies allow public INSERT, SELECT, and UPDATE in `quiz-attachments`; no DELETE policy is supplied in the base file.
+- Browsers cannot insert into `student_results` or `student_responses`; only `levelup_student_action` writes them.
+- Teachers read, mark and delete results and responses of quizzes they own; questions, quizzes and OTPs are readable by their owner only.
+- `levelup_student_action` is executable only by the SSO's runtime role (`technikh_sso_runtime`); it rechecks on every call that the student is active in that school.
+- Choice tables and views stay closed to browser roles; `choice_student_action` is revoked from public, anon and authenticated.
+- Storage policies still allow public INSERT, SELECT and UPDATE in `quiz-attachments` (known gap).
 
 ## Source files
 
@@ -171,3 +99,4 @@ The same base file later attempts to create `public.students` as a view over `ho
 - [Quiz UI and submission logic](../js/quiz.js), [choice review helpers](../js/choice-quizzes.js)
 - [Result UI logic](../js/result.js), [history page](../student-history.html)
 - [Base schema](../supabase_schema.sql), [choice schema, RPCs, and grade views](../supabase_choice_quizzes.sql)
+- SSO side: `sql/005_levelup_quiz.sql` in [expressjs_api_erp_supabase](https://github.com/Pragament/expressjs_api_erp_supabase)
