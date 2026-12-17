@@ -132,6 +132,10 @@
         const data = await window.choiceStudentAction('review', accessCode ? { access_code: accessCode } : { quiz_id: selectedQuiz });
         document.getElementById('student-history-title').textContent = data.title;
         container.replaceChildren();
+        if (data.source === 'omr') {
+          container.append(element('p', `Paper quiz · Recorded grade ${data.score}/${data.max_score ?? data.total_questions}`));
+          return;
+        }
         if (data.grade) container.append(element('p', `Paper ${data.grade.paper} · ${data.grade.attempted} attempted · ${dateText(data.grade.submitted_at)}`, 'text-sm text-slate-600'));
         renderReview(container, data.quiz_id, data);
         return;
@@ -146,10 +150,11 @@
         const card = element('article', null, 'space-y-2 rounded-xl border border-slate-200 bg-white p-4');
         card.append(element('h2', entry.title, 'text-lg font-bold'),
           element('p', dateText(entry.submitted_at), 'text-sm text-slate-600'),
-          element('p', entry.quiz_id ? gradeLine(entry) : `Recorded grade ${entry.score}/${entry.total_questions}`, 'text-sm font-semibold'));
-        if (entry.quiz_id) {
-          const link = element('a', 'Open review', 'inline-block text-sm font-semibold text-blue-700 underline');
-          link.href = `student-history.html?quiz=${encodeURIComponent(entry.quiz_id)}`;
+          element('p', entry.quiz_id ? gradeLine(entry) : `${entry.source === 'omr' ? 'Paper quiz · ' : ''}Recorded grade ${entry.score}/${entry.max_score ?? entry.total_questions}`, 'text-sm font-semibold'));
+        if (entry.quiz_id || (entry.source === 'omr' && entry.access_code)) {
+          const link = element('a', entry.source === 'omr' ? 'View result' : 'Open review', 'inline-block text-sm font-semibold text-blue-700 underline');
+          const query = entry.quiz_id ? { quiz: entry.quiz_id } : { review: entry.access_code };
+          link.href = 'student-history.html?' + new URLSearchParams(query);
           card.append(link);
         }
         container.append(card);

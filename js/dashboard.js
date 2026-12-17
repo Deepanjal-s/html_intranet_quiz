@@ -284,13 +284,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             hour: '2-digit',
             minute: '2-digit',
           });
-          const scorePercent = Math.round((result.score / result.total_questions) * 100);
+          const maximum = Number(result.max_score ?? result.total_questions);
+          const scorePercent = maximum > 0 ? Math.round((result.score / maximum) * 100) : 0;
           analyticsHtml += `
             <tr class="hover:bg-slate-50">
               <td class="px-4 py-3 text-slate-900">${escapeHtml(result.student_name)}${result.admission_number ? ` <span class="text-xs font-mono text-slate-500">(${escapeHtml(result.admission_number)})</span>` : ''}</td>
               <td class="px-4 py-3">
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${scorePercent >= 70 ? 'bg-emerald-50 text-emerald-700' : scorePercent >= 50 ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'}">
-                  ${result.score}/${result.total_questions} (${scorePercent}%)
+                  ${result.score}/${maximum} (${scorePercent}%)
                 </span>
               </td>
               <td class="px-4 py-3 text-slate-600">${formattedDate}</td>
