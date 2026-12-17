@@ -46,7 +46,7 @@
   }
 
 // js/result.js
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   // Render header in background (students viewing results do not require auth)
   if (typeof window.checkAuth === 'function') {
     window.checkAuth()
@@ -100,13 +100,14 @@ document.addEventListener('DOMContentLoaded', () => {
     return 'Short Answer';
   }
 
-  // Pull results from sessionStorage (with localStorage fallback)
-  const urlParams = new URLSearchParams(window.location.search);
-  let rawScore = sessionStorage.getItem('lastScore') ?? localStorage.getItem('lastScore');
-  let rawTotal = sessionStorage.getItem('lastTotal') ?? localStorage.getItem('lastTotal');
-  let rawTitle = sessionStorage.getItem('lastTitle') ?? localStorage.getItem('lastTitle');
-  let studentName = urlParams.get('name') ?? sessionStorage.getItem('studentName') ?? localStorage.getItem('studentName');
-  let rawReviewData = sessionStorage.getItem('lastQuizReview') ?? localStorage.getItem('lastQuizReview');
+  // This tab's last submission (sessionStorage, written by js/quiz.js after the server scored it).
+  // The student's name comes from the school SSO session, never from the URL.
+  let rawScore = sessionStorage.getItem('lastScore');
+  let rawTotal = sessionStorage.getItem('lastTotal');
+  let rawTitle = sessionStorage.getItem('lastTitle');
+  const signedIn = typeof window.whenStudentReady === 'function' ? await window.whenStudentReady() : null;
+  let studentName = signedIn ? signedIn.name : null;
+  let rawReviewData = sessionStorage.getItem('lastQuizReview');
 
   // Fallback demo data if opened directly without prior quiz session
   if (rawScore === null || rawTotal === null) {
@@ -160,7 +161,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const total = parseInt(rawTotal, 10);
   const quizTitle = rawTitle || 'Quiz';
   const name = studentName || 'Student';
-  const studentAdm = sessionStorage.getItem('studentAdmissionNo') || localStorage.getItem('studentAdmissionNo') || '';
+  const studentAdm = signedIn ? signedIn.admission_number : '';
 
   const percentage = total > 0 ? Math.round((score / total) * 100) : 0;
 

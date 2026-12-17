@@ -98,6 +98,29 @@
       <!-- Student Login Form -->
       <form id="student-login-form" class="space-y-5" autocomplete="off">
         <div>
+          <label for="school-pin" class="block text-sm font-semibold text-slate-700 mb-1">
+            School PIN <span class="text-rose-500">*</span>
+          </label>
+          <div class="relative rounded-md shadow-sm">
+            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+              <i data-lucide="school" class="h-5 w-5 text-slate-400"></i>
+            </div>
+            <input
+              type="password"
+              id="school-pin"
+              required
+              inputmode="numeric"
+              autocomplete="off"
+              placeholder="PIN from your school"
+              class="form-control font-mono tracking-wider text-slate-900"
+            />
+          </div>
+          <label class="mt-1 inline-flex items-center gap-1.5 text-xs text-slate-500">
+            <input type="checkbox" id="show-school-pin" /> Show PIN
+          </label>
+        </div>
+
+        <div>
           <label for="admission-number" class="block text-sm font-semibold text-slate-700 mb-1">
             Admission Number / Student ID <span class="text-rose-500">*</span>
           </label>
@@ -136,7 +159,7 @@
               class="form-control font-mono tracking-wider text-slate-900"
             />
           </div>
-          <p class="mt-1 text-xs text-slate-500">Must match the phone number registered in the database.</p>
+          <p class="mt-1 text-xs text-slate-500">The phone number your school has on record. It is not saved on this device.</p>
         </div>
 
         <div class="pt-2">
@@ -249,7 +272,7 @@
   <script src="public/vendor/supabase.js"></script>
   <script src="public/vendor/lucide.min.js"></script>
   <script src="config.js"></script>
-  <script src="js/auth.js?v=student-signin-2"></script>
+  <script src="js/auth.js?v=student-sso-1"></script>
   <script src="js/login.js"></script>
 </body>
 </html>

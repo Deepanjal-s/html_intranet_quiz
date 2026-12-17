@@ -10,24 +10,8 @@
     return node;
   }
 
-  async function rpc(name, params) {
-    await window.ensureSupabaseClient();
-    if (!window.supabaseClient) throw new Error('The quiz database is unavailable.');
-    const { data, error } = await window.supabaseClient.rpc(name, params);
-    if (error) throw new Error(error.message);
-    return data;
-  }
-
-  window.choiceStudentAction = (action, payload = {}) => {
-    const student = window.getStudentSession();
-    if (!student?.phone_number) throw new Error('Sign in as a student to continue.');
-    return rpc('choice_student_action', {
-      p_action: action,
-      p_admission: student.admission_number,
-      p_phone: student.phone_number,
-      p_payload: payload
-    });
-  };
+  // window.choiceStudentAction comes from js/auth.js: the LevelUp action on the school SSO
+  // (student_sso_private.levelup_student_action). The student is the signed-in SSO session.
 
   function gradeLine(grade) {
     return `Offline ${markText(grade.offline_grade)} · Peer-reviewed ${markText(grade.peer_grade)} · Teacher-reviewed ${markText(grade.teacher_grade)} · Grade ${markText(grade.grade)} · ${reactionSummary(grade)}`;
@@ -132,11 +116,14 @@
   document.addEventListener('DOMContentLoaded', async () => {
     const container = document.getElementById('student-submission-history');
     if (!container) return;
-    if (!window.getStudentSession()) {
-      window.location.replace('login.html?role=student');
+    if (!(await window.whenStudentReady())) {
+      window.location.replace('login.html?role=student&redirect=' + encodeURIComponent(location.pathname.split('/').pop() + location.search));
       return;
     }
     window.renderHeader(null);
+    window.addEventListener('levelup-student-change', () => {
+      if (!window.getStudentSession()) window.location.replace('login.html?role=student');
+    });
     const params = new URLSearchParams(location.search);
     const selectedQuiz = params.get('quiz');
     const accessCode = params.get('review')?.trim();

@@ -144,22 +144,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     return;
   }
 
-  // Get student name with multi-layered fallbacks (URL query, sessionStorage, localStorage)
-  let studentName = urlParams.get('name') || sessionStorage.getItem('studentName') || localStorage.getItem('studentName');
-  if (studentName) {
-    try { studentName = decodeURIComponent(studentName).trim(); } catch (e) {}
-    sessionStorage.setItem('studentName', studentName);
-    localStorage.setItem('studentName', studentName);
+  // The student comes from the school SSO session (js/auth.js), never from the URL or browser storage.
+  let studentName = 'Candidate';
+  let studentAdmission = '';
+  document.getElementById('student-name-label').textContent = 'Candidate: checking sign-in…';
+  function showSignedInStudent(student) {
+    studentName = student.name;
+    studentAdmission = student.admission_number;
+    document.getElementById('student-name-label').textContent = `Candidate: ${studentName} (${studentAdmission})`;
   }
-
-  const studentAdmission = sessionStorage.getItem('studentAdmissionNo') || localStorage.getItem('studentAdmissionNo') || '';
-
-  if (!studentName) {
-    studentName = 'Candidate';
-  }
-
-  const candidateDisplay = studentAdmission ? `${studentName} (${studentAdmission})` : studentName;
-  document.getElementById('student-name-label').textContent = `Candidate: ${candidateDisplay}`;
 
   const TRUSTED_EDITOR_ORIGINS = [
     'https://levelup.technikh.com',
@@ -168,7 +161,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.location.origin
   ];
   const MESSAGE_PROTOCOL_VERSION = 'LEVELUP_EDITOR_v1';
-  const CODESTUDIO_ORIGIN = 'https://htmlstudio.technikh.com';
+  // HTML Studio's quiz-embed.html (config.js sets the local one for development).
+  const CODESTUDIO_ORIGIN = window.LEVELUP_HTMLSTUDIO_ORIGIN || 'https://htmlstudio.technikh.com';
   let codeCopySequence = 0;
   let pendingCodeCopy;
 
@@ -222,10 +216,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.location.replace(`student-history.html?quiz=${encodeURIComponent(quiz.id)}`);
       return;
     }
-    const student = window.getStudentSession();
-    studentName = student.name;
-    document.getElementById('student-name-label').textContent = `Candidate: ${studentName} (${student.admission_number})`;
-    choiceStorageKey = `choice_attempt_${quiz.id}_${student.admission_number}`;
+    choiceStorageKey = `choice_attempt_${quiz.id}_${studentAdmission}`;
     try { skippedQuestions = new Set(JSON.parse(localStorage.getItem(`${choiceStorageKey}_skipped`) || '[]')); } catch (e) {}
     questions = data.questions;
     choiceDeadline = performance.now() + (new Date(data.deadline) - new Date(data.server_now));
@@ -916,6 +907,52 @@ document.addEventListener('DOMContentLoaded', async () => {
     }));
   }
 
+  function showAlreadySubmitted() {
+    if (!loaderArea) return;
+    loaderArea.classList.remove('hidden');
+    loaderArea.innerHTML = `
+      <div class="bg-white border border-slate-200 shadow-md rounded-2xl p-8 max-w-md w-full text-center animate-slide-up">
+        <div class="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-4">
+          <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+        </div>
+        <h3 class="text-lg font-bold text-slate-900 mb-2">Quiz Already Attempted</h3>
+        <p class="text-sm text-slate-600 mb-6">You have already submitted this quiz. Only one attempt is allowed.</p>
+        <a href="student-history.html" class="inline-flex items-center justify-center w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-4 rounded-xl transition cursor-pointer">
+          See my submissions
+        </a>
+      </div>
+    `;
+    if (window.lucide) window.lucide.createIcons();
+  }
+
+  // The server chooses the questions (and their order) once per student and keeps the deadline.
+  // Starting again (reload, another device) returns the same questions and the same deadline.
+  async function startRegularQuiz(otp) {
+    const data = await window.levelupAction('start', { quiz_id: quiz.id, otp });
+    if (data.submitted) { startOtpOverlay.classList.add('hidden'); showAlreadySubmitted(); return; }
+    if (data.expired) {
+      startOtpOverlay.classList.add('hidden');
+      loaderArea.classList.remove('hidden');
+      loaderArea.innerHTML = `
+        <div class="bg-white border border-slate-200 rounded-2xl p-8 max-w-md w-full text-center">
+          <h3 class="text-lg font-bold text-slate-900 mb-2">Your timer has ended</h3>
+          <p class="text-sm text-slate-600 mb-4">Your time to submit has ended. Contact your teacher if you still need to take the quiz.</p>
+          <a href="index.html" class="inline-block rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white">Back to lobby</a>
+        </div>`;
+      return;
+    }
+    // Keep the quiz's section grouping (and per-student shuffle when the teacher asked for it).
+    questions = orderQuestionsBySection(data.questions || [], Boolean(quiz.randomize_questions));
+    choiceDeadline = performance.now() + (new Date(data.deadline) - new Date(data.server_now));
+    totalDurationSeconds = quiz.duration_minutes * 60;
+    timeLeftSeconds = Math.max(0, Math.ceil((choiceDeadline - performance.now()) / 1000));
+    startOtpOverlay.classList.add('hidden');
+    loaderArea.classList.add('hidden');
+    quizArea.classList.remove('hidden');
+    startTimer();
+    renderCurrentQuestion();
+  }
+
   // Load Quiz Data
   async function loadQuizData() {
     try {
@@ -927,7 +964,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         try { window.initSupabaseFromStorage(); } catch (e) {}
       }
 
-      if (isDemoCode || !window.supabaseClient) {
+      if (isDemoCode) {
         console.log('Initializing interactive demo/test quiz dataset...');
         isDemoQuiz = true;
         const demoData = getDemoQuizData();
@@ -946,41 +983,54 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      // 1. Fetch quiz info
-      const { data: quizData, error: quizError } = await window.supabaseClient
-        .from('quizzes')
-        .select('*')
-        .ilike('access_code', code.trim())
-        .maybeSingle();
+      // Regular and choice quizzes need a signed-in student; everything goes through the LevelUp action.
+      const student = await window.whenStudentReady();
+      if (!student) {
+        window.location.replace('login.html?role=student&redirect=' + encodeURIComponent('quiz.html?code=' + code));
+        return;
+      }
+      showSignedInStudent(student);
+      window.addEventListener('levelup-student-change', () => {
+        if (!window.getStudentSession() && !submitting) {
+          window.showToast('You signed out in another app. Sign in again to continue; your answers are kept on this device.', 'error');
+        }
+      });
 
-      if (quizError) throw quizError;
-      if (!quizData) {
-        if (loaderArea) {
+      let quizData;
+      try {
+        quizData = await window.levelupAction('open', { access_code: code.trim() });
+      } catch (err) {
+        if (err.code === 'QUIZ_RULE' && loaderArea) {
           loaderArea.innerHTML = `
             <div class="bg-white border border-slate-200 shadow-md rounded-2xl p-8 max-w-md w-full text-center animate-slide-up">
-              <div class="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                <i data-lucide="key" class="w-6 h-6"></i>
-              </div>
               <h3 class="text-lg font-bold text-slate-900 mb-2">Quiz Not Found</h3>
-              <p class="text-sm text-slate-600 mb-6">No active quiz matches the access code "<span class="font-mono font-bold text-slate-900">${code}</span>". Please check with your teacher.</p>
+              <p class="text-sm text-slate-600 mb-6">No active quiz matches the access code "<span class="font-mono font-bold text-slate-900">${escapeHtml(code)}</span>". Please check with your teacher.</p>
               <a href="index.html" class="inline-flex items-center justify-center w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-4 rounded-xl transition cursor-pointer">
                 Try Another Code
               </a>
             </div>
           `;
-          if (window.lucide) window.lucide.createIcons();
-        }
-        return;
-      }
-
-      if (quizData.choice_set_count) {
-        if (!window.getStudentSession()) {
-          window.location.replace('login.html?role=student');
           return;
         }
-        quiz = quizData;
-        quizHeaderTitle.textContent = quiz.title;
-        quizCodeLabel.textContent = `Access Code: ${quiz.access_code}`;
+        throw err;
+      }
+      // The server sends no answers and no OTP values; it checks OTPs itself.
+      quiz = {
+        id: quizData.quiz_id,
+        title: quizData.title,
+        access_code: quizData.access_code,
+        duration_minutes: quizData.duration_minutes,
+        question_count: quizData.question_count,
+        rounds: quizData.rounds || 1,
+        randomize_options: quizData.randomize_options,
+        randomize_questions: quizData.randomize_questions,
+        offline_mode: quizData.needs_start_otp,
+        choice_set_count: quizData.mode === 'choice' ? quizData.choice_set_count : null,
+      };
+      quizHeaderTitle.textContent = quiz.title;
+      quizCodeLabel.textContent = `Access Code: ${quiz.access_code}`;
+
+      if (quiz.choice_set_count) {
         if (quiz.offline_mode) {
           loaderArea.classList.add('hidden');
           startOtpOverlay.classList.remove('hidden');
@@ -990,89 +1040,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      // 1b. Check if student has already attempted this quiz
-      if (studentName && studentName !== 'Candidate') {
-        const { data: existingResults, error: rError } = await window.supabaseClient
-          .from('student_results')
-          .select('id')
-          .eq('quiz_id', quizData.id)
-          .ilike('student_name', studentName.trim());
-
-        if (existingResults && existingResults.length > 0) {
-          if (loaderArea) {
-            loaderArea.innerHTML = `
-              <div class="bg-white border border-slate-200 shadow-md rounded-2xl p-8 max-w-md w-full text-center animate-slide-up">
-                <div class="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <i data-lucide="alert-triangle" class="w-6 h-6"></i>
-                </div>
-                <h3 class="text-lg font-bold text-slate-900 mb-2">Quiz Already Attempted</h3>
-                <p class="text-sm text-slate-600 mb-6">Student "<span class="font-bold text-slate-900">${studentName}</span>" has already submitted this quiz. Multiple attempts under the same name are not permitted.</p>
-                <a href="index.html" class="inline-flex items-center justify-center w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-4 rounded-xl transition cursor-pointer">
-                  Back to Home
-                </a>
-              </div>
-            `;
-            if (window.lucide) window.lucide.createIcons();
-          }
-          return;
-        }
-      }
-
-      quiz = quizData;
-      loadAttachmentsFromSession();
-      loadLocalAnswers();
-      quizHeaderTitle.textContent = quiz.title;
-      quizCodeLabel.textContent = `Access Code: ${quiz.access_code}`;
-
-      timeLeftSeconds = quiz.duration_minutes * 60;
-      totalDurationSeconds = quiz.duration_minutes * 60;
-
-      // 2. Fetch quiz questions
-      const { data: questionsJunction, error: questionsError } = await window.supabaseClient
-        .from('quiz_questions')
-        .select('*, question_bank(*)')
-        .eq('quiz_id', quiz.id);
-
-      if (questionsError) throw questionsError;
-
-      let items = (questionsJunction || [])
-        .map((item) => item.question_bank)
-        .filter(Boolean);
-
-      if (items.length === 0) {
-        if (loaderArea) {
-          loaderArea.innerHTML = `
-            <div class="bg-white border border-slate-200 shadow-md rounded-2xl p-8 max-w-md w-full text-center">
-              <div class="w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                <i data-lucide="help-circle" class="w-6 h-6"></i>
-              </div>
-              <h3 class="text-lg font-bold text-slate-900 mb-2">No Questions Available</h3>
-              <p class="text-sm text-slate-600 mb-6">This quiz currently has no questions linked to it. Please inform your instructor.</p>
-              <a href="index.html" class="inline-flex items-center justify-center w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-4 rounded-xl transition">
-                Return to Lobby
-              </a>
-            </div>
-          `;
-          if (window.lucide) window.lucide.createIcons();
-        }
+      if (quizData.submitted) {
+        showAlreadySubmitted();
         return;
       }
 
-      const questionLimit = getQuestionLimit(items.length);
-      const isQuestionPool = items.length > questionLimit;
-      const shouldRandomizeQuestions = isQuestionPool || Boolean(quiz.randomize_questions ?? quiz.is_random);
-      items = orderQuestionsBySection(items, shouldRandomizeQuestions);
-      questions = items.slice(0, questionLimit);
-
-      // Hide loading spinner
-      loaderArea.classList.add('hidden');
-
+      loadAttachmentsFromSession();
+      loadLocalAnswers();
       if (quiz.offline_mode) {
+        loaderArea.classList.add('hidden');
         startOtpOverlay.classList.remove('hidden');
       } else {
-        quizArea.classList.remove('hidden');
-        startTimer();
-        renderCurrentQuestion();
+        await startRegularQuiz();
       }
     } catch (err) {
       console.error('Error loading quiz:', err);
@@ -1099,30 +1078,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (quiz.choice_set_count) {
         verifyStartOtpBtn.disabled = true;
         try { await startChoicePaper(startOtpInput.value.trim()); }
-        catch (err) { window.showToast(err.message, 'error'); }
+        catch (err) { window.showToast(escapeHtml(err.message), 'error'); }
         finally { verifyStartOtpBtn.disabled = false; }
         return;
       }
-      if (startOtpInput.value.trim() === quiz.start_otp) {
-        startOtpOverlay.classList.add('hidden');
-        quizArea.classList.remove('hidden');
-        startTimer();
-        renderCurrentQuestion();
-      } else {
-        window.showToast('Invalid Start OTP.', 'error');
-      }
+      verifyStartOtpBtn.disabled = true;
+      try { await startRegularQuiz(startOtpInput.value.trim()); }
+      catch (err) { window.showToast(escapeHtml(err.message), 'error'); }
+      finally { verifyStartOtpBtn.disabled = false; }
     });
   }
 
   if (verifySubmitOtpBtn) {
     verifySubmitOtpBtn.addEventListener('click', async () => {
-      if (quiz.choice_set_count || submitOtpInput.value.trim() === quiz.submit_otp) {
-        verifySubmitOtpBtn.disabled = true;
-        verifySubmitOtpBtn.textContent = 'Uploading...';
-        await performUpload();
-      } else {
-        window.showToast('Invalid Submit OTP.', 'error');
-      }
+      // The server checks the Submit OTP.
+      verifySubmitOtpBtn.disabled = true;
+      verifySubmitOtpBtn.textContent = 'Uploading...';
+      await performUpload();
     });
   }
 
@@ -2382,100 +2354,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  async function insertStudentResult(basePayload, responseSnapshot) {
-    if (!window.supabaseClient) {
-      throw new Error('Supabase database client is not initialized. Check your connection configuration.');
-    }
-
-    let payload = { ...basePayload, response_snapshot: responseSnapshot };
-
-    // Insert student_results with snapshot and return the created record with its generated UUID
-    let { data, error } = await window.supabaseClient
-      .from('student_results')
-      .insert(payload)
-      .select('id, quiz_id, student_name, score, total_questions, completed_at, response_snapshot')
-      .single();
-
-    // Fallback if admission_number column is missing in older database schemas
-    if (error && (error.code === '42703' || (error.message && error.message.includes('admission_number')))) {
-      console.warn('admission_number column not found on student_results; retrying without it...');
-      const cleanPayload = { ...basePayload };
-      delete cleanPayload.admission_number;
-      payload = { ...cleanPayload, response_snapshot: responseSnapshot };
-
-      const retryRes = await window.supabaseClient
-        .from('student_results')
-        .insert(payload)
-        .select('id, quiz_id, student_name, score, total_questions, completed_at, response_snapshot')
-        .single();
-      data = retryRes.data;
-      error = retryRes.error;
-    }
-
-    // Fallback if response_snapshot column is missing on an older database schema
-    if (error && isMissingSchemaItem(error, 'response_snapshot')) {
-      console.warn('response_snapshot column missing, inserting standard student_results record...');
-      const fallbackPayload = { ...basePayload };
-      delete fallbackPayload.response_snapshot;
-      delete fallbackPayload.admission_number;
-      const fallbackRes = await window.supabaseClient
-        .from('student_results')
-        .insert(fallbackPayload)
-        .select('id, quiz_id, student_name, score, total_questions, completed_at')
-        .single();
-      data = fallbackRes.data;
-      error = fallbackRes.error;
-    }
-
-    if (error) {
-      console.error('Supabase error inserting student_results:', error);
-      throw new Error(`Failed to save quiz results: ${error.message || JSON.stringify(error)}`);
-    }
-
-    if (!data || !data.id) {
-      throw new Error('Student result was not created: Database returned no valid submission record ID.');
-    }
-
-    return data;
-  }
-
-  async function insertStudentResponses(studentResultId, responseSnapshot) {
-    if (!responseSnapshot || !responseSnapshot.length) return true;
-    if (!studentResultId) {
-      console.warn('insertStudentResponses skipped: studentResultId is missing');
-      return false;
-    }
-
-    const responsesPayload = responseSnapshot.map((resp) => ({
-      quiz_id: quiz.id,
-      student_result_id: studentResultId,
-      student_name: studentName,
-      question_text: resp.question_text || '',
-      question_bank_id: resp.question_bank_id || null,
-      student_answer: resp.student_answer || '',
-      question_type: resp.question_type || 'MCQ',
-      marks_assigned: null,
-      ai_reasoning: null,
-    }));
-
-    window.lastSentResponsesPayload = responsesPayload;
-    console.log('Inserting student responses to Supabase:', responsesPayload);
-
-    const { error } = await window.supabaseClient
-      .from('student_responses')
-      .insert(responsesPayload);
-
-    if (error) {
-      if (isMissingSchemaItem(error, 'student_responses')) {
-        console.warn('student_responses table not found; responses are preserved in response_snapshot:', error);
-        return false;
-      }
-      console.warn('Could not insert student responses into table:', error);
-      return false;
-    }
-
-    return true;
-  }
   // Score Calculation & Upload
   async function triggerSubmission() {
     if (submitting) return;
@@ -2500,17 +2378,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    // 1. Calculate score and preserve every answer for teacher review.
+    // Keep a copy of every answer on this device in case the upload fails. The server scores the quiz.
     const responseSnapshot = buildResponseSnapshot();
-    const finalScore = questions.reduce((score, q) => {
-      return score + (isAnswerCorrect(q, answers[q.id]) ? 1 : 0);
-    }, 0);
-    
-    // Save locally immediately so it's safe if offline
     saveLocalResponseSnapshot(null, responseSnapshot);
-
-    // Cache for upload function
-    window.__finalScore = finalScore;
     window.__responseSnapshot = responseSnapshot;
 
     if (quiz.offline_mode) {
@@ -2538,35 +2408,36 @@ document.addEventListener('DOMContentLoaded', async () => {
         window.location.replace(`student-history.html?quiz=${encodeURIComponent(quiz.id)}`);
         return;
       }
-      const finalScore = window.__finalScore;
-      const responseSnapshot = window.__responseSnapshot;
-
+      const responseSnapshot = window.__responseSnapshot || buildResponseSnapshot();
       let resultId = 'res_' + Date.now();
-      if (!isDemoQuiz && window.supabaseClient) {
-        // 1. Insert the student_results row and obtain the verified database ID
-        const resultPayload = {
+      let finalScore;
+      let marksById = {};
+      if (!isDemoQuiz) {
+        // One call saves the result and responses (student_results / student_responses) on the server,
+        // with the student's name from the school records. Submitting again returns the saved result.
+        const saved = await window.levelupAction('submit', {
           quiz_id: quiz.id,
-          student_name: studentName,
-          score: finalScore,
-          total_questions: questions.length,
-        };
-        if (studentAdmission) {
-          resultPayload.admission_number = studentAdmission;
-        }
-
-        const resultRow = await insertStudentResult(resultPayload, responseSnapshot);
-        resultId = resultRow.id;
-        console.log('✅ Student result created with verified ID:', resultId);
+          otp: quiz.offline_mode ? submitOtpInput.value.trim() : undefined,
+          answers: Object.fromEntries(questions.map(q => [q.id, answers[q.id] || ''])),
+          attachments: Object.fromEntries(questions.filter(q => (questionAttachments[q.id] || []).length)
+            .map(q => [q.id, questionAttachments[q.id]])),
+        });
+        resultId = saved.result_id;
+        finalScore = saved.score;
+        if (!saved.first_submit) window.showToast('This quiz was already submitted. Showing your saved result.', 'info');
+        for (const mark of saved.marks || []) marksById[mark.id] = mark;
         saveLocalResponseSnapshot(resultId, responseSnapshot);
-        await insertStudentResponses(resultId, responseSnapshot);
       } else {
+        finalScore = questions.reduce((score, q) => score + (isAnswerCorrect(q, answers[q.id]) ? 1 : 0), 0);
+        questions.forEach(q => { marksById[q.id] = { correct_option: q.correct_option, is_correct: isAnswerCorrect(q, answers[q.id]) }; });
         saveLocalResponseSnapshot(resultId, responseSnapshot);
       }
 
       // Build detailed question review snapshot for student review
       const quizReviewData = questions.map((q, idx) => {
         const studentAns = answers[q.id] || '';
-        const isCorrect = isAnswerCorrect(q, studentAns);
+        const mark = marksById[q.id] || {};
+        const isCorrect = Boolean(mark.is_correct);
         return {
           question_number: idx + 1,
           id: q.id,
@@ -2577,33 +2448,26 @@ document.addEventListener('DOMContentLoaded', async () => {
           option_c: q.option_c || null,
           option_d: q.option_d || null,
           options: resolveQuestionType(q) === 'MCQ' ? getOptionReviewData(q) : null,
-          correct_option: q.correct_option || '',
+          correct_option: mark.correct_option || '',
           student_answer: studentAns,
           is_correct: isCorrect,
           syllabus_tag: q.syllabus_tag || ''
         };
       });
 
-      // 3. Save to sessionStorage and localStorage for persistence
-      sessionStorage.setItem('studentName', studentName);
+      // For the result page of this tab only (sessionStorage; nothing about the student is kept after the tab closes).
       sessionStorage.setItem('lastResultId', resultId);
-      sessionStorage.setItem('lastScore', finalScore.toString());
+      sessionStorage.setItem('lastScore', String(finalScore));
       sessionStorage.setItem('lastTotal', questions.length.toString());
       sessionStorage.setItem('lastTitle', quiz.title);
       sessionStorage.setItem('lastQuizReview', JSON.stringify(quizReviewData));
-
-      try {
-        localStorage.setItem('studentName', studentName);
-        localStorage.setItem('lastResultId', resultId);
-        localStorage.setItem('lastScore', finalScore.toString());
-        localStorage.setItem('lastTotal', questions.length.toString());
-        localStorage.setItem('lastTitle', quiz.title);
-        localStorage.setItem('lastQuizReview', JSON.stringify(quizReviewData));
-      } catch (e) {}
+      ['lastResultId', 'lastScore', 'lastTotal', 'lastTitle', 'lastQuizReview'].forEach(key => {
+        try { localStorage.removeItem(key); } catch (e) {}
+      });
 
       // Redirect to results
       setTimeout(() => {
-        window.location.href = `result.html?code=${encodeURIComponent(quiz.access_code)}&name=${encodeURIComponent(studentName)}`;
+        window.location.href = `result.html?code=${encodeURIComponent(quiz.access_code)}`;
       }, 500);
     } catch (err) {
       console.error('Error submitting quiz results:', err);

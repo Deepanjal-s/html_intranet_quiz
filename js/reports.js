@@ -537,6 +537,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             >
               ${escapeHtml(result.student_name)}
             </button>
+            ${result.admission_number ? `<span class="block text-xs font-mono text-slate-500">${escapeHtml(result.admission_number)}</span>` : ''}
           </td>
           <td class="px-6 py-4">
             <span class="block font-medium text-slate-700 max-w-[180px] truncate">
@@ -797,6 +798,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <td class="px-4 py-3 text-slate-400 font-medium text-xs">${idx + 1}</td>
           <td class="px-4 py-3">
             <span class="font-semibold text-slate-900">${escapeHtml(result.student_name)}</span>
+            ${result.admission_number ? `<span class="block text-xs font-mono text-slate-500">${escapeHtml(result.admission_number)}</span>` : ''}
           </td>
           <td class="px-4 py-3">
             <span class="block font-medium text-slate-700 max-w-[180px] truncate">
@@ -1229,12 +1231,35 @@ document.addEventListener('DOMContentLoaded', async () => {
       .map((line) => line.trim())
       .filter(Boolean);
 
-    const headerIndex = lines.findIndex((line) => {
+    const hasHeaders = (line) => {
       const lower = line.toLowerCase();
       return requiredHeaders.every((header) => lower.includes(header.toLowerCase()));
-    });
+    };
+    // Prefer a real CSV header row ("submission_id",...) over prose that merely names the columns,
+    // e.g. the instructions at the top of the copied AI-grading prompt.
+    let headerIndex = lines.findIndex((line) => /^"?submission_id"?\s*,/i.test(line) && hasHeaders(line));
+    if (headerIndex < 0) headerIndex = lines.findIndex(hasHeaders);
 
     return (headerIndex >= 0 ? lines.slice(headerIndex) : lines).join('\n');
+  }
+
+  // Split CSV text into records. A quoted field may contain newlines (HTML answers, starter code),
+  // so a line break inside quotes continues the same record.
+  function splitCsvRecords(text) {
+    const records = [];
+    let current = '';
+    let quotes = 0;
+    for (const line of String(text || '').split('\n')) {
+      current = current ? `${current}\n${line}` : line;
+      quotes += (line.match(/"/g) || []).length;
+      if (quotes % 2 === 0) {
+        if (current.trim()) records.push(current);
+        current = '';
+        quotes = 0;
+      }
+    }
+    if (current.trim()) records.push(current);
+    return records;
   }
 
   function extractAiGradesCsvSection(rawText) {
@@ -1622,7 +1647,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       // Parse CSV lines, trim whitespace. Accept both header + rows and rows only.
       const csvText = extractCsvSection(rawText, ['submission_id', 'question_text']);
-      const lines = csvText.split('\n').filter(line => line.trim());
+      const lines = splitCsvRecords(csvText);
       console.log('CSV lines array:', lines);
       if (lines.length < 1) {
         window.showToast('CSV must have at least one data row', 'warning');
@@ -1653,8 +1678,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const dataRows = [];
       for (let i = rowStartIndex; i < lines.length; i++) {
         const row = parseCsvLine(lines[i]);
-        console.log(`line ${i} parsed row:`, row);
-        if (row.length > 0) {
+        // Skip trailing prose (e.g. the prompt's closing instructions): real rows have several columns.
+        if (row.length > 0 && (row.length >= 3 || headers.length < 3)) {
           dataRows.push(row);
         }
       }
