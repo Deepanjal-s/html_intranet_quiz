@@ -1,99 +1,47 @@
-# Supabase connection and student login flow
+# Student login: the school SSO
 
-Both apps connect to the same Supabase project and use existing student records. This document summarizes the generic structure of the working login. It describes existing behavior without adding tables, endpoints, or authentication features. Deployment details, roster-specific mappings, and fallbacks are documented in [Student login specifics](STUDENT_LOGIN_SPECIFICS.md).
+Students sign in to LevelUp through the one TechNikh student sign-in service (SSO), the same one Slide Studio and HTML Studio use. The SSO backend is [`expressjs_api_erp_supabase`](https://github.com/Pragament/expressjs_api_erp_supabase); LevelUp's database part is its migration `sql/005_levelup_quiz.sql`.
 
-## Connection structure
+Teachers do **not** use this: they keep Supabase Auth and the DB Config PIN (see [STUDENT_LOGIN_SPECIFICS.md](STUDENT_LOGIN_SPECIFICS.md)).
 
-The app loads the Supabase browser library and public connection configuration, then creates a client with the project URL and public anon key. `config.js` supplies the configuration; `js/auth.js` initializes `window.supabaseClient`.
+## What the student types
 
-### Fetching Supabase configuration
+On `login.html` (Student tab) or in the lobby (`index.html`):
 
-The existing `fetchSupabaseConfig(pin)` helper in `js/auth.js` retrieves the connection configuration from:
+1. **School PIN**: the PIN the school gives out. The SSO uses it to find the school (its Supabase project). The field is masked; the PIN is remembered on the device (`levelup-school-pin` in localStorage) to pre-fill next time.
+2. **Admission number**.
+3. **Registered phone number**: checked by the SSO against the Ledger's `public.students` (`phone_e164`). It is never stored in the browser.
 
-```text
-https://expressjs-api-intranet-nameserver.onrender.com/api/config/get
-```
-
-It sends a POST request with `Content-Type: application/json` and this body:
-
-```json
-{ "uuid": "", "pin": "<PIN>" }
-```
-
-The code reads `success`, `config`, and `name` from the response. The connection values are read from `config.url` and `config.anonKey` (with supported aliases handled by the existing helper). It stores the resulting configuration in local storage:
-
-| Storage key | Value |
-| --- | --- |
-| `SUPABASE_URL` | Supabase project URL. |
-| `SUPABASE_ANON_KEY` | Public browser anon key. |
-| `SUPABASE_CONFIG_NAME` | Configuration display name. |
-| `SUPABASE_CONFIG_PIN` | Submitted configuration PIN. |
-
-The helper updates `window.SUPABASE_URL` and `window.SUPABASE_ANON_KEY`, then creates `window.supabaseClient` with the fetched URL and key. The PIN selects the Supabase connection configuration; student verification follows after the connection is ready.
-
-`ensureSupabaseClient()` ensures the client is ready before student verification. Both apps point to the same project, so they use the same database function and student data. Browser storage belongs to each app origin, so a shared database does not automatically share browser login state.
-
-## Student record structure
-
-The generic student record is represented by `public.students`:
-
-| Field | Purpose |
-| --- | --- |
-| `admission_number` | Student admission identifier used for login. |
-| `phone_number` | Registered phone number checked with the admission number. |
-| `name` | Student display name. |
-| `grade_or_class` | Student class information. |
-
-This is the generic field mapping used by the existing flow, not a new table definition or a claim that it is the only roster queried. Actual roster selection and alternate column names are in the companion document.
-
-## Login sequence
-
-1. The student enters an admission number and registered phone number.
-2. The app trims the inputs and requires both values.
-3. `verifyStudentCredentials(admissionNumber, phoneNumber)` ensures the Supabase client is ready.
-4. The app calls the existing database function through Supabase RPC (Remote Procedure Call).
-5. The database checks the credentials against existing student records and returns the student identity, or an error.
-6. On success, `setStudentSession(student)` saves the identity in browser storage.
-7. The app continues to its student page. On failure, it displays the verification error.
-
-The existing RPC call is:
-
-```js
-const { data: verifiedStudent, error: verificationError } = await window.supabaseClient.rpc(
-  'choice_student_identity', { p_admission: cleanAdm, p_phone: cleanPhone }
-);
-```
-
-The database function trims and compares admission numbers without case sensitivity. For phone comparison, it removes non-digits and compares the last ten digits. It rejects empty admission or digitless phone input. These are the existing matching rules.
-
-The identity returned on success has this structure:
-
-```json
-{
-  "admission_number": "<matched admission number>",
-  "name": "<student name>",
-  "grade_or_class": "<class>"
-}
-```
-
-The client verification helper adds the submitted phone number to the identity. Its result is `{ success: true, student: ... }` on success or `{ success: false, error: ... }` on failure.
+The browser sends these to `POST {SSO}/api/auth/login` as `{admission, phone, pin}` (`js/studentSso.js`). The SSO sets an HttpOnly session cookie. The browser never sees a token, the student UUID or the phone again.
 
 ## Session flow
 
-| Existing helper | Role |
-| --- | --- |
-| `setStudentSession(student)` | Saves the student identity under `studentSession` in session storage and local storage. |
-| `getStudentSession()` | Reads the stored student identity for subsequent page use. |
-| `clearStudentSession()` | Removes stored student identity when signing out or switching students. |
+- `js/auth.js` loads `js/studentSso.js` (a copy of the backend's `client/student-sso.js`, app id `levelup`) and asks the SSO who is signed in on every page load and again when the window gets focus. A student who signed in on Slide Studio or HTML Studio is already signed in here; a sign-out in another app is noticed on focus.
+- The signed-in student (name, admission number, class/section from the `profile` action) lives in memory only (`window.getStudentSession()`). Nothing about the student is kept in browser storage; keys from older builds (`studentSession`, `studentName`, `studentAdmissionNo`) are deleted on load.
+- **Sign out** (header button or "Switch Account") calls `POST {SSO}/api/auth/logout`, which signs the student out of every connected app.
 
-The stored identity includes admission number, name, phone number, and class. This flow uses browser-stored student identity; it does not create a Supabase Auth JWT. Phone matching does not include SMS OTP verification.
+## Every student read and write
 
-## Existing source locations
+All student data goes through `window.levelupAction(action, payload)` → `POST {SSO}/api/apps/levelup/action` → `student_sso_private.levelup_student_action(school, student, action, payload)`. The school and student come from the session, never from the payload.
 
-- `config.js`: Supabase connection configuration.
-- `js/auth.js`: connection, student verification, and session helpers.
-- `login.html` and `js/login.js`: login form and verification handling.
-- `index.html`: student lobby and stored identity usage.
-- `supabase_choice_quizzes.sql`: database identity function.
+| Action | Payload | Returns |
+| --- | --- | --- |
+| `profile` | — | name, admission number, class, section |
+| `open` | `access_code` | quiz id, title, mode (regular/choice), duration, rounds, whether OTPs are needed, whether already submitted. No answers, no OTP values. |
+| `start` | `quiz_id`, `otp?` | questions without `correct_option`, server deadline and server time (regular and choice) |
+| `submit` | `quiz_id`, `answers`, `otp?`, `attachments?` | score (regular), marks; repeating it returns the saved result |
+| `history` | — | the student's regular results and choice grades |
+| `review`, `vote` | `quiz_id` / `answer_id`, `vote` | choice-quiz peer review |
 
-See [Student login specifics](STUDENT_LOGIN_SPECIFICS.md) for deployment settings, named rosters, legacy reads, aliases, and page-specific behavior.
+Rule errors (wrong OTP, deadline passed, unknown code) come back as HTTP 400 `QUIZ_RULE` with a message for the student. A signed-out or inactive student gets 401.
+
+## Configuration
+
+`config.js` sets one value for the SSO: `window.LEVELUP_SSO_URL` (`http://localhost:3001` on localhost, `https://sso.technikh.com` otherwise), and `window.LEVELUP_HTMLSTUDIO_ORIGIN` for the HTML question editor. The SSO must list LevelUp's origin in `ALLOWED_ORIGINS` (`https://levelup.technikh.com` is a default; add `http://localhost:5600` for local work) and have `LEVELUP_RPC=levelup_student_action`.
+
+## Source locations
+
+- `js/studentSso.js`: SSO client (copy; keep in step with the backend's `client/student-sso.js`).
+- `js/auth.js`: session restore, sign-in, sign-out, `levelupAction`, header.
+- `js/login.js`, `login.html`, `index.html`: sign-in forms.
+- `js/quiz.js`, `js/result.js`, `js/choice-quizzes.js`, `student-history.html`: quiz, result and history through `levelupAction`.

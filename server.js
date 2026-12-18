@@ -302,6 +302,10 @@ app.post('/api/teacher/grade-submission', requireAuth, async (req, res) => {
       });
     }
 
+    if (resultRow.source === 'omr') {
+      return res.status(409).json({ error: 'Paper quiz marks come from the OMR app.' });
+    }
+
     // 3. Update student_responses if provided
     if (Array.isArray(studentResponses) && studentResponses.length > 0) {
       for (const resp of studentResponses) {
@@ -312,7 +316,8 @@ app.post('/api/teacher/grade-submission', requireAuth, async (req, res) => {
               marks_assigned: resp.marks_assigned,
               ai_reasoning: resp.ai_reasoning
             })
-            .eq('id', resp.id);
+            .eq('id', resp.id)
+            .eq('student_result_id', submissionId);
         } else if (resultRow.quiz_id) {
           await adminClient
             .from('student_responses')

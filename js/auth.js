@@ -613,237 +613,136 @@ window.ensureTeacherProfile = async function(user) {
 };
 
 // ==========================================
-// Student Authentication & Session Management
+// Student sign-in through the one TechNikh student SSO
 // ==========================================
+// Students sign in with school PIN + admission number + phone at the SSO server (window.LEVELUP_SSO_URL).
+// The SSO keeps the session in an HttpOnly cookie shared by Slide Studio, HTML Studio and LevelUp, so a
+// student already signed in there is signed in here. The browser stores no phone and no student record:
+// the profile below lives in memory and is fetched again on every load and window focus.
+// Every student read and write goes through window.levelupAction (student_sso_private.levelup_student_action).
+const LEVELUP_AUTH_SCRIPT = document.currentScript ? document.currentScript.src : location.href;
+const LEVELUP_PIN_KEY = 'levelup-school-pin';
+let levelupSsoPromise = null;
+let levelupStudent = null;
 
-window.getStudentSession = function() {
-  try {
-    const raw = sessionStorage.getItem('studentSession') || localStorage.getItem('studentSession');
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && (parsed.admission_number || parsed.admission_no)) {
-      return parsed;
-    }
-  } catch (e) {
-    console.warn('Error reading studentSession:', e);
+// Old builds kept the student record (with phone) in browser storage. Remove it.
+try {
+  ['studentSession', 'studentName', 'studentAdmissionNo'].forEach((key) => {
+    sessionStorage.removeItem(key);
+    localStorage.removeItem(key);
+  });
+} catch (e) {}
+
+function levelupSso() {
+  if (!levelupSsoPromise) {
+    levelupSsoPromise = import(new URL('studentSso.js', LEVELUP_AUTH_SCRIPT).href)
+      .then((m) => m.createStudentSso({ baseUrl: window.LEVELUP_SSO_URL || 'https://sso.technikh.com', appId: 'levelup' }));
+    levelupSsoPromise.catch(() => { levelupSsoPromise = null; });
   }
-  return null;
-};
+  return levelupSsoPromise;
+}
 
-window.setStudentSession = function(student) {
-  if (!student) return null;
-  const name = (student.name || student.student_name || student.full_name || 'Student').trim();
-  const adm = String(student.admission_number || student.admission_no || '').trim();
-  const phone = String(student.phone_number || student.phone || student.mobile || '').trim();
-
-  const sessionObj = {
-    id: student.id || null,
-    name: name,
-    student_name: name,
-    admission_number: adm,
-    admission_no: adm,
-    phone_number: phone,
-    grade_or_class: student.grade_or_class || student.class || ''
+function toStudentProfile(profile) {
+  if (!profile || !profile.admission_number) return null;
+  const name = String(profile.name || 'Student').trim();
+  const adm = String(profile.admission_number).trim();
+  return {
+    name, student_name: name, admission_number: adm, admission_no: adm,
+    grade_or_class: [profile.class, profile.section].filter(Boolean).join(' '),
   };
+}
 
-  const str = JSON.stringify(sessionObj);
+// Synchronous read of the signed-in student (null when signed out or not yet restored).
+window.getStudentSession = function() { return levelupStudent; };
+
+window.levelupAction = async function(action, payload = {}) {
+  const sso = await levelupSso();
   try {
-    sessionStorage.setItem('studentSession', str);
-    localStorage.setItem('studentSession', str);
-    sessionStorage.setItem('studentName', name);
-    localStorage.setItem('studentName', name);
-    sessionStorage.setItem('studentAdmissionNo', adm);
-    localStorage.setItem('studentAdmissionNo', adm);
-  } catch (e) {
-    console.warn('Could not persist student session:', e);
+    return await sso.action(action, payload);
+  } catch (err) {
+    if (err.status === 401 && levelupStudent) {
+      levelupStudent = null;
+      window.dispatchEvent(new CustomEvent('levelup-student-change'));
+    }
+    throw err;
   }
-  return sessionObj;
 };
+// Older code calls this name for choice quizzes; it is the same server action now.
+window.choiceStudentAction = window.levelupAction;
 
-window.clearStudentSession = function() {
+// Ask the SSO who is signed in. Resolves to the student or null; never throws for "signed out".
+window.restoreStudentSession = async function() {
+  const before = levelupStudent ? levelupStudent.admission_number : null;
   try {
-    sessionStorage.removeItem('studentSession');
-    localStorage.removeItem('studentSession');
-    sessionStorage.removeItem('studentName');
-    localStorage.removeItem('studentName');
-    sessionStorage.removeItem('studentAdmissionNo');
-    localStorage.removeItem('studentAdmissionNo');
-  } catch (e) {}
+    const sso = await levelupSso();
+    await sso.restore();
+    levelupStudent = toStudentProfile(await sso.action('profile'));
+  } catch (err) {
+    if (err.status === 401 || err.status === 403 || err.code === 'SIGN_IN_REQUIRED') levelupStudent = null;
+    else console.warn('Student sign-in check failed:', err.message);
+  }
+  if ((levelupStudent ? levelupStudent.admission_number : null) !== before) {
+    window.dispatchEvent(new CustomEvent('levelup-student-change'));
+  }
+  return levelupStudent;
+};
+window.studentReady = window.restoreStudentSession();
+window.whenStudentReady = () => window.studentReady;
+
+let levelupFocusCheck = 0;
+window.addEventListener('focus', () => {
+  if (Date.now() - levelupFocusCheck < 2000) return;
+  levelupFocusCheck = Date.now();
+  window.studentReady = window.restoreStudentSession();
+});
+
+window.getRememberedSchoolPin = function() {
+  try { return localStorage.getItem(LEVELUP_PIN_KEY) || ''; } catch (e) { return ''; }
 };
 
-window.normalizePhoneNumber = function(phone) {
-  if (!phone) return '';
-  return String(phone).replace(/\D/g, ''); // Extract numeric digits only
-};
-
-// Verify student credentials against Supabase (supports hostel_9_class_2026_27 and public.students tables)
-window.verifyStudentCredentials = async function(admissionNumber, phoneNumber) {
+// pin: the school PIN; the SSO uses it to find the school. Returns the student or throws with a message.
+window.studentSignIn = async function(pin, admissionNumber, phoneNumber) {
+  const cleanPin = String(pin || '').trim();
   const cleanAdm = String(admissionNumber || '').trim();
   const cleanPhone = String(phoneNumber || '').trim();
-
-  if (!cleanAdm) {
-    return { success: false, error: 'Admission Number is required.' };
-  }
-  if (!cleanPhone) {
-    return { success: false, error: 'Phone Number is required.' };
-  }
-
-  if (typeof window.ensureSupabaseClient === 'function') {
-    await window.ensureSupabaseClient();
-  }
-
-  if (!window.supabaseClient) {
-    return {
-      success: false,
-      error: 'Supabase client is not connected. Please verify your Supabase URL and Anon Key in config.js.'
-    };
-  }
-
-  const { data: verifiedStudent, error: verificationError } = await window.supabaseClient.rpc(
-    'choice_student_identity', { p_admission: cleanAdm, p_phone: cleanPhone }
-  );
-  if (!verificationError) {
-    return { success: true, student: { ...verifiedStudent, phone_number: cleanPhone } };
-  }
-  if (!['PGRST202', '42883'].includes(verificationError.code)) {
-    return { success: false, error: verificationError.message };
-  }
-
-  const normCleanPhone = window.normalizePhoneNumber(cleanPhone);
-  // Candidate tables in Supabase: user's specific table hostel_9_class_2026_27 and standard students
-  const candidateTables = ['hostel_9_class_2026_27', 'students'];
-  let foundTableWithRLSIssue = false;
-  let foundTable = false;
-
-  for (const tableName of candidateTables) {
-    try {
-      const { data, error } = await window.supabaseClient
-        .from(tableName)
-        .select('*');
-
-      if (error) {
-        // If table doesn't exist in Supabase schema cache, continue to next candidate table
-        if (
-          error.code === '42P01' ||
-          error.code === 'PGRST205' ||
-          (error.message && (error.message.includes('does not exist') || error.message.includes('schema cache')))
-        ) {
-          continue;
-        }
-        console.warn(`Error querying table '${tableName}':`, error);
-        continue;
-      }
-
-      foundTable = true;
-      const rows = data || [];
-
-      // If the table exists in Supabase but returns 0 rows, check if RLS is enabled without an anon policy
-      if (rows.length === 0) {
-        foundTableWithRLSIssue = true;
-        continue;
-      }
-
-      // Search rows in this table
-      const matched = rows.find(row => {
-        // Extract admission number from various column names (ADMIN, admission_number, admission_no, roll_no, etc.)
-        const rowAdm = String(
-          row.ADMIN ?? row.admin ?? row.admission_number ?? row.admission_no ?? row.roll_no ?? ''
-        ).trim();
-
-        if (rowAdm.toLowerCase() !== cleanAdm.toLowerCase()) {
-          return false;
-        }
-
-        // Admission matched! Now verify phone number
-        const rowPhone = String(
-          row['PH-1'] ?? row['ph-1'] ?? row['PH_1'] ?? row.phone_number ?? row.phone ?? row.mobile ?? ''
-        ).trim();
-        const normRowPhone = window.normalizePhoneNumber(rowPhone);
-
-        // 1. Exact string match
-        if (rowPhone === cleanPhone) return true;
-
-        // 2. Normalized numeric digits match
-        if (normRowPhone && normCleanPhone) {
-          if (normRowPhone === normCleanPhone) return true;
-          // Match 10-digit suffix (ignores country code prefixes like +91 or 0)
-          if (normRowPhone.length >= 10 && normCleanPhone.length >= 10) {
-            return normRowPhone.slice(-10) === normCleanPhone.slice(-10);
-          }
-        }
-        return false;
-      });
-
-      if (matched) {
-        const studentName = String(
-          matched['STUDENT NAME'] ?? matched['student_name'] ?? matched.name ?? matched.full_name ?? `Student ${cleanAdm}`
-        ).trim();
-        const studentAdm = String(
-          matched.ADMIN ?? matched.admin ?? matched.admission_number ?? matched.admission_no ?? cleanAdm
-        ).trim();
-        const studentPhone = String(
-          matched['PH-1'] ?? matched['ph-1'] ?? matched.phone_number ?? matched.phone ?? cleanPhone
-        ).trim();
-        const studentClass = String(
-          matched.CLASS ?? matched.class ?? matched.grade_or_class ?? ''
-        ).trim();
-
-        return {
-          success: true,
-          student: {
-            id: matched.SNO ?? matched.id ?? studentAdm,
-            name: studentName,
-            student_name: studentName,
-            admission_number: studentAdm,
-            phone_number: studentPhone,
-            grade_or_class: studentClass
-          }
-        };
-      }
-
-      // Check if admission number was found but phone number was incorrect
-      const admOnlyMatch = rows.find(row => {
-        const rowAdm = String(
-          row.ADMIN ?? row.admin ?? row.admission_number ?? row.admission_no ?? row.roll_no ?? ''
-        ).trim();
-        return rowAdm.toLowerCase() === cleanAdm.toLowerCase();
-      });
-
-      if (admOnlyMatch) {
-        return {
-          success: false,
-          error: `Phone number does not match our records for Admission Number "${cleanAdm}". Please enter your registered phone number.`
-        };
-      }
-    } catch (err) {
-      console.warn(`Exception inspecting table ${tableName}:`, err);
-    }
-  }
-
-  if (foundTable && !foundTableWithRLSIssue) {
-    return {
-      success: false,
-      error: `No student record found with Admission Number "${cleanAdm}". Please check your details.`
-    };
-  }
-
-  const projectUrl = window.SUPABASE_URL;
-  return {
-    success: false,
-    isSchemaMissing: true,
-    error: `Student sign-in is unavailable for ${projectUrl || 'the configured Supabase project'}. Run supabase_choice_quizzes.sql in that project's SQL Editor, then reload this page.`
-  };
+  if (!cleanPin) throw new Error('Enter your school PIN.');
+  if (!cleanAdm) throw new Error('Enter your admission number.');
+  if (!cleanPhone) throw new Error('Enter your registered phone number.');
+  const sso = await levelupSso();
+  await sso.login(cleanAdm, cleanPhone, cleanPin);
+  try { localStorage.setItem(LEVELUP_PIN_KEY, cleanPin); } catch (e) {}
+  levelupStudent = toStudentProfile(await sso.action('profile'));
+  window.dispatchEvent(new CustomEvent('levelup-student-change'));
+  return levelupStudent;
 };
+
+// Signs out of the SSO: Slide Studio, HTML Studio and LevelUp all see the student signed out.
+window.studentSignOut = async function() {
+  try {
+    const sso = await levelupSso();
+    await sso.logout();
+  } finally {
+    levelupStudent = null;
+    window.dispatchEvent(new CustomEvent('levelup-student-change'));
+  }
+};
+// Kept for older callers.
+window.clearStudentSession = function() { return window.studentSignOut(); };
 
 // Expose standard Header render logic
 window.renderHeader = function(user) {
   window.currentUser = user;
+  window.__headerRendered = true;
   const student = (typeof window.getStudentSession === 'function') ? window.getStudentSession() : null;
   const headerContainer = document.getElementById('header-container');
   if (!headerContainer) return;
 
   const userEmail = user ? user.email : '';
   const configName = localStorage.getItem('SUPABASE_CONFIG_NAME') || 'DB Config';
+  // DB Config picks the teacher's Supabase project. Students never need it: the SSO finds their school from the PIN.
+  const path = window.location.pathname;
+  const studentPage = /(^|\/)(index\.html|quiz\.html|result\.html|student-history\.html)?$/.test(path) || path.endsWith('/');
+  const showDbConfig = Boolean(user) || (!student && !studentPage && !/role=student/.test(location.search));
 
   let authSectionHtml = '';
   if (user) {
@@ -936,7 +835,7 @@ window.renderHeader = function(user) {
           </div>
 
           <div class="flex items-center gap-3" id="header-auth-section">
-            <button
+            ${showDbConfig ? `<button
               id="db-config-header-btn"
               type="button"
               class="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 transition-all duration-200 cursor-pointer"
@@ -944,8 +843,7 @@ window.renderHeader = function(user) {
             >
               <i data-lucide="database" class="w-4 h-4 text-blue-600"></i>
               <span class="hidden sm:inline">${escapeHtml(configName)}</span>
-            </button>
-
+            </button>` : ''}
             ${authSectionHtml}
           </div>
         </div>
@@ -981,12 +879,24 @@ window.renderHeader = function(user) {
   // Bind student logout action
   const studentLogoutBtn = document.getElementById('student-logout-btn');
   if (studentLogoutBtn) {
-    studentLogoutBtn.addEventListener('click', () => {
-      window.clearStudentSession();
-      window.showToast('You have signed out.', 'info');
+    studentLogoutBtn.addEventListener('click', async () => {
+      studentLogoutBtn.disabled = true;
+      try {
+        await window.studentSignOut();
+        window.showToast('You have signed out of all school apps.', 'info');
+      } catch (err) {
+        window.showToast(err.message || 'Could not sign out. Try again.', 'error');
+        studentLogoutBtn.disabled = false;
+        return;
+      }
       setTimeout(() => {
         window.location.href = 'login.html?role=student';
       }, 500);
     });
   }
 };
+
+// Re-render the header when the student signs in or out here or in another app (seen on focus).
+window.addEventListener('levelup-student-change', () => {
+  if (window.__headerRendered) window.renderHeader(window.currentUser);
+});

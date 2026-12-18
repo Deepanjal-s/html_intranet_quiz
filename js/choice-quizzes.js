@@ -10,24 +10,8 @@
     return node;
   }
 
-  async function rpc(name, params) {
-    await window.ensureSupabaseClient();
-    if (!window.supabaseClient) throw new Error('The quiz database is unavailable.');
-    const { data, error } = await window.supabaseClient.rpc(name, params);
-    if (error) throw new Error(error.message);
-    return data;
-  }
-
-  window.choiceStudentAction = (action, payload = {}) => {
-    const student = window.getStudentSession();
-    if (!student?.phone_number) throw new Error('Sign in as a student to continue.');
-    return rpc('choice_student_action', {
-      p_action: action,
-      p_admission: student.admission_number,
-      p_phone: student.phone_number,
-      p_payload: payload
-    });
-  };
+  // window.choiceStudentAction comes from js/auth.js: the LevelUp action on the school SSO
+  // (student_sso_private.levelup_student_action). The student is the signed-in SSO session.
 
   function gradeLine(grade) {
     return `Offline ${markText(grade.offline_grade)} · Peer-reviewed ${markText(grade.peer_grade)} · Teacher-reviewed ${markText(grade.teacher_grade)} · Grade ${markText(grade.grade)} · ${reactionSummary(grade)}`;
@@ -132,11 +116,14 @@
   document.addEventListener('DOMContentLoaded', async () => {
     const container = document.getElementById('student-submission-history');
     if (!container) return;
-    if (!window.getStudentSession()) {
-      window.location.replace('login.html?role=student');
+    if (!(await window.whenStudentReady())) {
+      window.location.replace('login.html?role=student&redirect=' + encodeURIComponent(location.pathname.split('/').pop() + location.search));
       return;
     }
     window.renderHeader(null);
+    window.addEventListener('levelup-student-change', () => {
+      if (!window.getStudentSession()) window.location.replace('login.html?role=student');
+    });
     const params = new URLSearchParams(location.search);
     const selectedQuiz = params.get('quiz');
     const accessCode = params.get('review')?.trim();
@@ -145,6 +132,10 @@
         const data = await window.choiceStudentAction('review', accessCode ? { access_code: accessCode } : { quiz_id: selectedQuiz });
         document.getElementById('student-history-title').textContent = data.title;
         container.replaceChildren();
+        if (data.source === 'omr') {
+          container.append(element('p', `Paper quiz · Recorded grade ${data.score}/${data.max_score ?? data.total_questions}`));
+          return;
+        }
         if (data.grade) container.append(element('p', `Paper ${data.grade.paper} · ${data.grade.attempted} attempted · ${dateText(data.grade.submitted_at)}`, 'text-sm text-slate-600'));
         renderReview(container, data.quiz_id, data);
         return;
@@ -159,10 +150,11 @@
         const card = element('article', null, 'space-y-2 rounded-xl border border-slate-200 bg-white p-4');
         card.append(element('h2', entry.title, 'text-lg font-bold'),
           element('p', dateText(entry.submitted_at), 'text-sm text-slate-600'),
-          element('p', entry.quiz_id ? gradeLine(entry) : `Recorded grade ${entry.score}/${entry.total_questions}`, 'text-sm font-semibold'));
-        if (entry.quiz_id) {
-          const link = element('a', 'Open review', 'inline-block text-sm font-semibold text-blue-700 underline');
-          link.href = `student-history.html?quiz=${encodeURIComponent(entry.quiz_id)}`;
+          element('p', entry.quiz_id ? gradeLine(entry) : `${entry.source === 'omr' ? 'Paper quiz · ' : ''}Recorded grade ${entry.score}/${entry.max_score ?? entry.total_questions}`, 'text-sm font-semibold'));
+        if (entry.quiz_id || (entry.source === 'omr' && entry.access_code)) {
+          const link = element('a', entry.source === 'omr' ? 'View result' : 'Open review', 'inline-block text-sm font-semibold text-blue-700 underline');
+          const query = entry.quiz_id ? { quiz: entry.quiz_id } : { review: entry.access_code };
+          link.href = 'student-history.html?' + new URLSearchParams(query);
           card.append(link);
         }
         container.append(card);

@@ -57,12 +57,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     showAlert('error', decodeURIComponent(errorParam));
   }
 
-  // Check if student is already logged in
-  const existingStudent = typeof window.getStudentSession === 'function' ? window.getStudentSession() : null;
+  // A student already signed in through the school SSO (here or in Slide Studio / HTML Studio).
+  const pinInput = document.getElementById('school-pin');
+  const showPinBox = document.getElementById('show-school-pin');
+  if (pinInput && typeof window.getRememberedSchoolPin === 'function') pinInput.value = window.getRememberedSchoolPin();
+  if (showPinBox && pinInput) showPinBox.addEventListener('change', () => { pinInput.type = showPinBox.checked ? 'text' : 'password'; });
+  const existingStudent = await window.whenStudentReady();
   if (existingStudent && activeRole === 'student' && !errorParam) {
-    showAlert('success', `Currently signed in as ${existingStudent.name} (${existingStudent.admission_number}). You can enter a new admission number below to switch accounts, or proceed to the quiz lobby.`);
-    if (admissionInput) admissionInput.value = existingStudent.admission_number || '';
-    if (phoneInput) phoneInput.value = existingStudent.phone_number || '';
+    showAlert('success', `Signed in as ${existingStudent.name} (${existingStudent.admission_number}). Go to the quiz lobby, or sign in below as another student.`);
   }
 
   // Switch Role Handler
@@ -153,15 +155,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       e.preventDefault();
       clearAlert();
 
+      const schoolPin = (pinInput ? pinInput.value : '').trim();
       const admissionNo = (admissionInput ? admissionInput.value : '').trim();
       const phoneNo = (phoneInput ? phoneInput.value : '').trim();
 
+      if (!schoolPin) {
+        showAlert('error', 'Please enter your school PIN.');
+        if (pinInput) pinInput.focus();
+        return;
+      }
       if (!admissionNo) {
         showAlert('error', 'Please enter your Admission Number.');
         if (admissionInput) admissionInput.focus();
         return;
       }
-
       if (!phoneNo) {
         showAlert('error', 'Please enter your registered Phone Number.');
         if (phoneInput) phoneInput.focus();
@@ -169,37 +176,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       studentSubmitBtn.disabled = true;
-      studentBtnText.textContent = 'Verifying with database...';
+      studentBtnText.textContent = 'Signing in...';
 
       try {
-        const result = await window.verifyStudentCredentials(admissionNo, phoneNo);
-
-        if (result.success && result.student) {
-          // Persist student session
-          window.setStudentSession(result.student);
-          window.renderHeader(null);
-
-          showAlert('success', `Verification successful! Welcome, ${result.student.name}. Redirecting to Quiz Lobby...`);
-
-          // Redirect to quiz lobby
-          setTimeout(() => {
-            const redirectParam = urlParams.get('redirect');
-            if (redirectParam) {
-              window.location.href = decodeURIComponent(redirectParam);
-            } else {
-              window.location.href = 'index.html';
-            }
-          }, 800);
-        } else {
-          // Details do not match
-          const msg = result.error || 'Details do not match our database records. Please check your Admission Number and Phone Number.';
-          showAlert('error', msg);
-          studentSubmitBtn.disabled = false;
-          studentBtnText.textContent = 'Sign in as Student';
-        }
+        const student = await window.studentSignIn(schoolPin, admissionNo, phoneNo);
+        if (phoneInput) phoneInput.value = '';
+        showAlert('success', `Welcome, ${student.name}. Opening the quiz lobby...`);
+        setTimeout(() => {
+          // Only same-site pages: never follow a redirect to another origin.
+          const target = urlParams.get('redirect') || 'index.html';
+          const url = new URL(target, window.location.href);
+          window.location.href = url.origin === window.location.origin ? url.href : 'index.html';
+        }, 800);
       } catch (err) {
-        console.error('Student login error:', err);
-        showAlert('error', err.message || 'An unexpected error occurred while verifying details.');
+        showAlert('error', err.message || 'Could not sign in. Check your school PIN, admission number and phone number.');
         studentSubmitBtn.disabled = false;
         studentBtnText.textContent = 'Sign in as Student';
       }

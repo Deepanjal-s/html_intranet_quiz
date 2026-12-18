@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio activities</title>
+<style>body{font:1rem system-ui;max-width:54rem;margin:2rem auto;padding:0 1rem}label{display:block;margin:.7em 0}input,select,textarea,button{font:inherit;padding:.35rem}textarea{width:95%}article{border-top:1px solid #bbb;padding:1em 0}button{margin:.25em}</style>
+<a href="dashboard.html">Teacher dashboard</a><h1>Studio activities</h1>
+<form id="assign"><label>Quiz <select id="quiz" required></select></label><label>Class section <select id="section" required></select></label>
+<label>Studio <select id="studio"><option value="slide">Slide Studio</option><option value="html">HTML Studio</option></select></label>
+<label>Activity title <input id="title" required maxlength="200"></label><label>Instructions <textarea id="instructions" required maxlength="12000"></textarea></label>
+<label>Deadline <input id="deadline" type="datetime-local" required></label><label>Starter template <input id="template" type="file" required accept=".pptx"></label><button>Assign activity</button></form>
+<p id="status" role="status"></p><h2>Progress and feedback</h2><main id="activities"></main>
+<script src="public/vendor/supabase.js"></script><script src="config.js"></script><script src="js/auth.js"></script><script type="module" src="js/studioActivities.js"></script>
+</html>

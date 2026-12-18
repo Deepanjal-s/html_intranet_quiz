@@ -374,7 +374,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       metricAverageScore.textContent = '—';
       metricAverageScope.textContent = 'No data yet';
     } else {
-      const sumPct = list.reduce((sum, r) => sum + (r.score / r.total_questions) * 100, 0);
+      const sumPct = list.reduce((sum, r) => sum + getResultPercentage(r, false), 0);
       const avgPct = Math.round(sumPct / list.length);
       metricAverageScore.textContent = `${avgPct}%`;
       metricAverageScope.textContent = 'Across all submissions';
@@ -391,10 +391,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  function getResultPercentage(result) {
-    const totalQuestions = Number(result.total_questions) || 0;
-    if (totalQuestions <= 0) return 0;
-    return Math.round(((Number(result.score) || 0) / totalQuestions) * 100);
+  function getResultMaximum(result) {
+    return Number(result.max_score ?? result.total_questions) || 0;
+  }
+
+  function getResultPercentage(result, round = true) {
+    const maximum = getResultMaximum(result);
+    if (maximum <= 0) return 0;
+    const percentage = ((Number(result.score) || 0) / maximum) * 100;
+    return round ? Math.round(percentage) : percentage;
   }
 
   function getSortValue(result, key, sourceIndex) {
@@ -537,6 +542,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             >
               ${escapeHtml(result.student_name)}
             </button>
+            ${result.admission_number ? `<span class="block text-xs font-mono text-slate-500">${escapeHtml(result.admission_number)}</span>` : ''}
           </td>
           <td class="px-6 py-4">
             <span class="block font-medium text-slate-700 max-w-[180px] truncate">
@@ -557,14 +563,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           </td>
           <td class="px-6 py-4">
             <span class="font-bold text-slate-900">${result.score}</span>
-            <span class="text-slate-400 font-medium"> / ${result.total_questions}</span>
+            <span class="text-slate-400 font-medium"> / ${getResultMaximum(result)}</span>
           </td>
           <td class="px-6 py-4">
             <div class="flex items-center gap-2.5">
               <div class="w-20 bg-slate-100 rounded-full h-1.5 shrink-0">
                 <div
                   class="h-full rounded-full ${getProgressColorClass(pct)}"
-                  style="width: ${pct}%"
+                  style="width: ${Math.max(0, Math.min(100, pct))}%"
                 ></div>
               </div>
               <span class="text-xs font-bold text-slate-700 w-9 shrink-0">${pct}%</span>
@@ -777,7 +783,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     studentHistoryTotalQuizzes.textContent = studentResults.length;
 
     if (studentResults.length > 0) {
-      const sumPct = studentResults.reduce((sum, r) => sum + (r.score / r.total_questions) * 100, 0);
+      const sumPct = studentResults.reduce((sum, r) => sum + getResultPercentage(r, false), 0);
       const avgPct = Math.round(sumPct / studentResults.length);
       studentHistoryAverage.textContent = `${avgPct}%`;
     } else {
@@ -787,7 +793,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Render table body
     let tableBodyHtml = '';
     studentResults.forEach((result, idx) => {
-      const pct = Math.round((result.score / result.total_questions) * 100);
+      const pct = getResultPercentage(result);
       const { grade, colorClass } = getLetterGrade(pct);
       const title = result.quizzes?.title || 'Unknown Quiz';
       const code = result.quizzes?.access_code || '';
@@ -797,6 +803,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <td class="px-4 py-3 text-slate-400 font-medium text-xs">${idx + 1}</td>
           <td class="px-4 py-3">
             <span class="font-semibold text-slate-900">${escapeHtml(result.student_name)}</span>
+            ${result.admission_number ? `<span class="block text-xs font-mono text-slate-500">${escapeHtml(result.admission_number)}</span>` : ''}
           </td>
           <td class="px-4 py-3">
             <span class="block font-medium text-slate-700 max-w-[180px] truncate">
@@ -817,14 +824,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           </td>
           <td class="px-4 py-3">
             <span class="font-bold text-slate-900">${result.score}</span>
-            <span class="text-slate-400 font-medium"> / ${result.total_questions}</span>
+            <span class="text-slate-400 font-medium"> / ${getResultMaximum(result)}</span>
           </td>
           <td class="px-4 py-3">
             <div class="flex items-center gap-2.5">
               <div class="w-20 bg-slate-100 rounded-full h-1.5 shrink-0">
                 <div
                   class="h-full rounded-full ${getProgressColorClass(pct)}"
-                  style="width: ${pct}%"
+                  style="width: ${Math.max(0, Math.min(100, pct))}%"
                 ></div>
               </div>
               <span class="text-xs font-bold text-slate-700 w-9 shrink-0">${pct}%</span>
@@ -949,22 +956,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function fetchResultRow(resultId) {
-    let { data, error } = await window.supabaseClient
+    const { data, error } = await window.supabaseClient
       .from('student_results')
-      .select('id, quiz_id, student_name, score, total_questions, completed_at, response_snapshot')
+      .select('*')
       .eq('id', resultId)
       .maybeSingle();
-
-    if (error && isMissingSchemaItem(error, 'response_snapshot')) {
-      ({ data, error } = await window.supabaseClient
-        .from('student_results')
-        .select('id, quiz_id, student_name, score, total_questions, completed_at')
-        .eq('id', resultId)
-        .maybeSingle());
-
-      if (data) data.response_snapshot = [];
-    }
-
     if (error) throw error;
     return data;
   }
@@ -982,6 +978,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       attachments: item.attachments || [],
       question_type: item.question_type || item.type || 'MCQ',
       marks_assigned: item.marks_assigned ?? null,
+      omr_outcome: item.omr_outcome,
+      omr_correct_options: item.omr_correct_options,
       ai_reasoning: item.ai_reasoning ?? null,
     }));
   }
@@ -1058,7 +1056,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     let isCorrect = false;
     let countsTowardAutoScore = false;
 
-    if (typeKey === 'MCQ') {
+    if (typeKey === 'MCQ' && studentResp?.omr_outcome) {
+      correctAnswer = studentResp.omr_correct_options?.join(', ') ?? '';
+      correctCompare = correctAnswer;
+      isCorrect = studentResp.omr_outcome === 'correct';
+    } else if (typeKey === 'MCQ') {
       countsTowardAutoScore = true;
       const studentLetter = normalizeMcqLetter(rawStudent, question);
       const correctLetter = getMcqCorrectLetter(question);
@@ -1229,12 +1231,35 @@ document.addEventListener('DOMContentLoaded', async () => {
       .map((line) => line.trim())
       .filter(Boolean);
 
-    const headerIndex = lines.findIndex((line) => {
+    const hasHeaders = (line) => {
       const lower = line.toLowerCase();
       return requiredHeaders.every((header) => lower.includes(header.toLowerCase()));
-    });
+    };
+    // Prefer a real CSV header row ("submission_id",...) over prose that merely names the columns,
+    // e.g. the instructions at the top of the copied AI-grading prompt.
+    let headerIndex = lines.findIndex((line) => /^"?submission_id"?\s*,/i.test(line) && hasHeaders(line));
+    if (headerIndex < 0) headerIndex = lines.findIndex(hasHeaders);
 
     return (headerIndex >= 0 ? lines.slice(headerIndex) : lines).join('\n');
+  }
+
+  // Split CSV text into records. A quoted field may contain newlines (HTML answers, starter code),
+  // so a line break inside quotes continues the same record.
+  function splitCsvRecords(text) {
+    const records = [];
+    let current = '';
+    let quotes = 0;
+    for (const line of String(text || '').split('\n')) {
+      current = current ? `${current}\n${line}` : line;
+      quotes += (line.match(/"/g) || []).length;
+      if (quotes % 2 === 0) {
+        if (current.trim()) records.push(current);
+        current = '';
+        quotes = 0;
+      }
+    }
+    if (current.trim()) records.push(current);
+    return records;
   }
 
   function extractAiGradesCsvSection(rawText) {
@@ -1386,7 +1411,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const currentScore = Number(resultRow?.score ?? result.score ?? 0);
     const totalQuestions = expectedTotal > 0 ? expectedTotal : (responses.length > 0 ? responses.length : 0);
-    const percentage = totalQuestions > 0 ? Math.round((currentScore / totalQuestions) * 100) : 0;
+    const percentage = getResultPercentage({ ...result, ...resultRow, score: currentScore, total_questions: totalQuestions });
 
     // If student has a recorded response snapshot/list, export ONLY the questions they received
     if (responses && responses.length > 0) {
@@ -1622,7 +1647,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       // Parse CSV lines, trim whitespace. Accept both header + rows and rows only.
       const csvText = extractCsvSection(rawText, ['submission_id', 'question_text']);
-      const lines = csvText.split('\n').filter(line => line.trim());
+      const lines = splitCsvRecords(csvText);
       console.log('CSV lines array:', lines);
       if (lines.length < 1) {
         window.showToast('CSV must have at least one data row', 'warning');
@@ -1653,8 +1678,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const dataRows = [];
       for (let i = rowStartIndex; i < lines.length; i++) {
         const row = parseCsvLine(lines[i]);
-        console.log(`line ${i} parsed row:`, row);
-        if (row.length > 0) {
+        // Skip trailing prose (e.g. the prompt's closing instructions): real rows have several columns.
+        if (row.length > 0 && (row.length >= 3 || headers.length < 3)) {
           dataRows.push(row);
         }
       }
@@ -2549,6 +2574,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const resultRow = results.find((r) => String(r.id) === String(submissionId));
         const fullResultRow = await fetchResultRow(submissionId);
         const resultContext = fullResultRow || resultRow;
+        if (resultContext?.source === 'omr') throw new Error('Paper quiz marks come from the OMR app.');
         const quizId = resultRow?.quiz_id || resultRow?.quizzes?.id || resultContext?.quiz_id;
         const studentResponsesList = [];
         let computedTotalScore = grade.score;

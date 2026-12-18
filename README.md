@@ -132,11 +132,17 @@ Confirm the result shows the old admin?s email. If zero rows are returned, check
 
 Open the shield button on the sign-in page to use **Admin login**. Choose **Teachers** to browse quizzes by teacher or **All quizzes** to review submissions across teachers.
 
-### 4. Run locally
+### 4. Student sign-in (SSO)
+Students sign in with school PIN + admission number + phone through the school SSO ([STUDENT_LOGIN_INTEGRATION.md](STUDENT_LOGIN_INTEGRATION.md)). The school's Supabase needs the Ledger (`public.students`) and the SSO backend's migrations, including `005_levelup_quiz.sql`, run **after** the SQL files above. Teachers keep Supabase Auth and pick the school with **DB Config** (PIN).
+
+### 5. Run locally
+1. Start the SSO backend (`expressjs_api_erp_supabase`, `npm run dev`, port 3001) with `LEVELUP_RPC=levelup_student_action` and `http://localhost:5600` in `ALLOWED_ORIGINS`.
+2. For HTML questions, serve HTML Studio on port 5500 (its `quiz-embed.html` answers only LevelUp origins).
+3. Serve this folder on port 5600:
 ```bash
-npx -y serve . -l 8080
+python3 -m http.server 5600
 ```
-Then open [http://localhost:8080](http://localhost:8080) in your browser.
+Then open [http://localhost:5600](http://localhost:5600). `config.js` points to the local SSO and HTML Studio when the page runs on localhost.
 
 ---
 
