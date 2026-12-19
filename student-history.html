@@ -27,11 +27,20 @@
     <section id="student-submission-history" class="space-y-4">
       <p role="status">Loading submissions…</p>
     </section>
+    <section id="student-sign-ins" hidden class="mt-6 rounded-xl border border-slate-200 bg-white p-4">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <h2 class="font-bold text-slate-900">My sign-ins</h2>
+        <button type="button" id="student-change-password" class="rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white">Set or change my password</button>
+      </div>
+      <p id="student-password-state" class="mt-2 text-sm text-slate-600"></p>
+      <p class="mt-2 text-xs text-slate-500">Tell your teacher if you see a sign-in that was not you.</p>
+      <ul id="student-sign-in-list" class="mt-2 text-sm text-slate-700" aria-live="polite"></ul>
+    </section>
   </main>
   <script src="public/vendor/supabase.js"></script>
   <script src="public/vendor/lucide.min.js"></script>
   <script src="config.js"></script>
-  <script src="js/auth.js?v=pin-mask-1"></script>
+  <script src="js/auth.js?v=class-pin-1"></script>
   <script src="js/choice-quizzes.js?v=omr-results-1"></script>
 </body>
 </html>

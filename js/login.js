@@ -62,6 +62,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   const showPinBox = document.getElementById('show-school-pin');
   if (pinInput && typeof window.getRememberedSchoolPin === 'function') pinInput.value = window.getRememberedSchoolPin();
   if (showPinBox && pinInput) showPinBox.addEventListener('change', () => { pinInput.type = showPinBox.checked ? 'text' : 'password'; });
+  const signInForm = window.studentSignInForm({
+    section: studentForm, methodName: 'student-method', pin: pinInput, admission: admissionInput, phone: phoneInput,
+    classPin: document.getElementById('class-pin'), password: document.getElementById('student-password'),
+    setPasswordButton: document.getElementById('student-set-password'),
+    onSignedIn: (student) => { showAlert('success', `Your password is saved. Welcome, ${student.name}. Opening the quiz lobby...`); openLobby(); },
+  });
+  function openLobby() {
+    setTimeout(() => {
+      // Only same-site pages: never follow a redirect to another origin.
+      const target = urlParams.get('redirect') || 'index.html';
+      const url = new URL(target, window.location.href);
+      window.location.href = url.origin === window.location.origin ? url.href : 'index.html';
+    }, 800);
+  }
   const existingStudent = await window.whenStudentReady();
   if (existingStudent && activeRole === 'student' && !errorParam) {
     showAlert('success', `Signed in as ${existingStudent.name} (${existingStudent.admission_number}). Go to the quiz lobby, or sign in below as another student.`);
@@ -155,41 +169,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       e.preventDefault();
       clearAlert();
 
-      const schoolPin = (pinInput ? pinInput.value : '').trim();
-      const admissionNo = (admissionInput ? admissionInput.value : '').trim();
-      const phoneNo = (phoneInput ? phoneInput.value : '').trim();
-
-      if (!schoolPin) {
-        showAlert('error', 'Please enter your school PIN.');
-        if (pinInput) pinInput.focus();
-        return;
-      }
-      if (!admissionNo) {
-        showAlert('error', 'Please enter your Admission Number.');
-        if (admissionInput) admissionInput.focus();
-        return;
-      }
-      if (!phoneNo) {
-        showAlert('error', 'Please enter your registered Phone Number.');
-        if (phoneInput) phoneInput.focus();
-        return;
-      }
-
       studentSubmitBtn.disabled = true;
       studentBtnText.textContent = 'Signing in...';
 
       try {
-        const student = await window.studentSignIn(schoolPin, admissionNo, phoneNo);
-        if (phoneInput) phoneInput.value = '';
+        const student = await window.studentSignIn(signInForm.values());
+        signInForm.clearSecrets();
         showAlert('success', `Welcome, ${student.name}. Opening the quiz lobby...`);
-        setTimeout(() => {
-          // Only same-site pages: never follow a redirect to another origin.
-          const target = urlParams.get('redirect') || 'index.html';
-          const url = new URL(target, window.location.href);
-          window.location.href = url.origin === window.location.origin ? url.href : 'index.html';
-        }, 800);
+        openLobby();
       } catch (err) {
-        showAlert('error', err.message || 'Could not sign in. Check your school PIN, admission number and phone number.');
+        showAlert('error', err.message || 'Could not sign in. Try again.');
         studentSubmitBtn.disabled = false;
         studentBtnText.textContent = 'Sign in as Student';
       }
