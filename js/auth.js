@@ -260,7 +260,7 @@ window.fetchSupabaseConfig = async function(pin) {
     throw new Error('No valid Supabase URL or Anon Key found in configuration for this PIN.');
   }
 
-  const configName = result.name || `Config (PIN ${cleanPin})`;
+  const configName = result.name || 'School database';
 
   // Persist to localStorage
   localStorage.setItem('SUPABASE_URL', url);
@@ -341,7 +341,9 @@ window.openSupabaseConfigModal = function() {
             <label for="modal-pin" class="block text-xs font-semibold text-slate-700 mb-1">Enter PIN / OTP <span class="text-rose-500">*</span></label>
             <input
               id="modal-pin"
-              type="text"
+              type="password"
+              inputmode="numeric"
+              autocomplete="off"
               required
               placeholder="e.g. 888349"
               class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-base font-mono text-center font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900"
@@ -422,10 +424,10 @@ window.openSupabaseConfigModal = function() {
     const statusBadge = document.getElementById('modal-status-badge');
     const pinInput = document.getElementById('modal-pin');
     const savedPin = localStorage.getItem('SUPABASE_CONFIG_PIN');
-    const savedName = localStorage.getItem('SUPABASE_CONFIG_NAME');
+    const savedName = displayConfigName('');
 
     if (savedPin || localStorage.getItem('SUPABASE_CONFIG_NAME')) {
-      statusText.textContent = `${savedName || ('PIN: ' + savedPin)}`;
+      statusText.textContent = savedName || 'School PIN saved';
       statusBadge.textContent = 'Custom PIN Config';
       statusBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200';
       if (pinInput && savedPin) pinInput.value = savedPin;
@@ -653,6 +655,14 @@ function toStudentProfile(profile) {
 }
 
 // Synchronous read of the signed-in student (null when signed out or not yet restored).
+// A config name saved by older versions could contain the PIN; never display that.
+function displayConfigName(fallback) {
+  const name = localStorage.getItem('SUPABASE_CONFIG_NAME');
+  const pin = localStorage.getItem('SUPABASE_CONFIG_PIN');
+  if (!name || (pin && name.includes(pin))) return fallback;
+  return name;
+}
+
 window.getStudentSession = function() { return levelupStudent; };
 
 window.levelupAction = async function(action, payload = {}) {
@@ -738,7 +748,7 @@ window.renderHeader = function(user) {
   if (!headerContainer) return;
 
   const userEmail = user ? user.email : '';
-  const configName = localStorage.getItem('SUPABASE_CONFIG_NAME') || 'DB Config';
+  const configName = displayConfigName('DB Config');
   // DB Config picks the teacher's Supabase project. Students never need it: the SSO finds their school from the PIN.
   const path = window.location.pathname;
   const studentPage = /(^|\/)(index\.html|quiz\.html|result\.html|student-history\.html)?$/.test(path) || path.endsWith('/');
