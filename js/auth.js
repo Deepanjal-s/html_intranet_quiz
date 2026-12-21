@@ -147,12 +147,18 @@ window.initSupabaseFromStorage = function() {
   return null;
 };
 
+// Parent view: report.html opened from a parent share link (#share=...). It reads one report through the SSO and
+// must not touch Supabase or the student session, so the client and the student check below are skipped. It only
+// turns things off, and only on report.html with #share, so every other page and mode works as before.
+window.LEVELUP_PARENT_VIEW = /(^|\/)report(\.html)?$/.test(location.pathname)
+  && new URLSearchParams(location.hash.replace(/^#/, '')).has('share');
+
 // Initialize client immediately
-if (!window.LEVELUP_REPORT_DEMO) window.initSupabaseFromStorage();
+if (!window.LEVELUP_REPORT_DEMO && !window.LEVELUP_PARENT_VIEW) window.initSupabaseFromStorage();
 
 // Auto-fetch default configuration if not yet configured in localStorage
 window.__autoInitPromise = (async function autoInitConfig() {
-  if (window.LEVELUP_REPORT_DEMO) return null;
+  if (window.LEVELUP_REPORT_DEMO || window.LEVELUP_PARENT_VIEW) return null;
   if (window.supabaseClient) return window.supabaseClient;
   if (!localStorage.getItem('SUPABASE_URL') || !localStorage.getItem('SUPABASE_ANON_KEY')) {
     if (window.DEFAULT_SUPABASE_URL && window.DEFAULT_SUPABASE_ANON_KEY) {
@@ -181,7 +187,7 @@ window.__autoInitPromise = (async function autoInitConfig() {
 })();
 
 window.ensureSupabaseClient = async function() {
-  if (window.LEVELUP_REPORT_DEMO) return null;
+  if (window.LEVELUP_REPORT_DEMO || window.LEVELUP_PARENT_VIEW) return null;
   if (window.supabaseClient) return window.supabaseClient;
   window.initSupabaseFromStorage();
   if (window.supabaseClient) return window.supabaseClient;
@@ -711,12 +717,14 @@ window.restoreStudentSession = async function() {
   }
   return levelupStudent;
 };
-window.studentReady = window.LEVELUP_REPORT_DEMO ? Promise.resolve(null) : window.restoreStudentSession();
+window.studentReady = (window.LEVELUP_REPORT_DEMO || window.LEVELUP_PARENT_VIEW)
+  ? Promise.resolve(null)
+  : window.restoreStudentSession();
 window.whenStudentReady = () => window.studentReady;
 
 let levelupFocusCheck = 0;
 window.addEventListener('focus', () => {
-  if (window.LEVELUP_REPORT_DEMO) return;
+  if (window.LEVELUP_REPORT_DEMO || window.LEVELUP_PARENT_VIEW) return;
   if (Date.now() - levelupFocusCheck < 2000) return;
   levelupFocusCheck = Date.now();
   window.studentReady = window.restoreStudentSession();

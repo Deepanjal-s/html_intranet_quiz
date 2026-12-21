@@ -567,6 +567,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             >
               Report
             </a>
+            ${window.LevelUpShare ? window.LevelUpShare.rowButtons(result, title) : ''}
           </td>
           <td class="px-6 py-4">
             <span class="font-bold text-slate-900">${result.score}</span>
@@ -835,6 +836,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             >
               Report
             </a>
+            ${window.LevelUpShare ? window.LevelUpShare.rowButtons(result, title) : ''}
           </td>
           <td class="px-4 py-3">
             <span class="font-bold text-slate-900">${result.score}</span>
