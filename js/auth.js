@@ -2,6 +2,11 @@
 
 const DEFAULT_NAMESERVER_URL = 'https://expressjs-api-intranet-nameserver.onrender.com';
 
+// report.html?demo=1 shows a built-in sample report with made-up data. On that page only: no sign-in redirect,
+// no Supabase client, no student SSO calls and no DB Config button. Every other page behaves as before.
+window.LEVELUP_REPORT_DEMO = /(^|\/)report(\.html)?$/.test(location.pathname)
+  && new URLSearchParams(location.search).get('demo') === '1';
+
 // Global HTML Escape Utility
 window.escapeHtml = function(str) {
   if (!str) return '';
@@ -143,10 +148,11 @@ window.initSupabaseFromStorage = function() {
 };
 
 // Initialize client immediately
-window.initSupabaseFromStorage();
+if (!window.LEVELUP_REPORT_DEMO) window.initSupabaseFromStorage();
 
 // Auto-fetch default configuration if not yet configured in localStorage
 window.__autoInitPromise = (async function autoInitConfig() {
+  if (window.LEVELUP_REPORT_DEMO) return null;
   if (window.supabaseClient) return window.supabaseClient;
   if (!localStorage.getItem('SUPABASE_URL') || !localStorage.getItem('SUPABASE_ANON_KEY')) {
     if (window.DEFAULT_SUPABASE_URL && window.DEFAULT_SUPABASE_ANON_KEY) {
@@ -175,6 +181,7 @@ window.__autoInitPromise = (async function autoInitConfig() {
 })();
 
 window.ensureSupabaseClient = async function() {
+  if (window.LEVELUP_REPORT_DEMO) return null;
   if (window.supabaseClient) return window.supabaseClient;
   window.initSupabaseFromStorage();
   if (window.supabaseClient) return window.supabaseClient;
@@ -536,6 +543,11 @@ window.showToast = function(message, type = 'info') {
 
 // Check Auth State on DOMContentLoaded
 window.checkAuth = async function(requiredRole = 'teacher') {
+  // The sample report needs nobody signed in and must not call Supabase.
+  if (window.LEVELUP_REPORT_DEMO) {
+    window.currentUser = null;
+    return null;
+  }
   const path = window.location.pathname;
   const isLoginPage = path.includes('login');
   const isTeacherPage = path.includes('dashboard') || 
@@ -699,11 +711,12 @@ window.restoreStudentSession = async function() {
   }
   return levelupStudent;
 };
-window.studentReady = window.restoreStudentSession();
+window.studentReady = window.LEVELUP_REPORT_DEMO ? Promise.resolve(null) : window.restoreStudentSession();
 window.whenStudentReady = () => window.studentReady;
 
 let levelupFocusCheck = 0;
 window.addEventListener('focus', () => {
+  if (window.LEVELUP_REPORT_DEMO) return;
   if (Date.now() - levelupFocusCheck < 2000) return;
   levelupFocusCheck = Date.now();
   window.studentReady = window.restoreStudentSession();
@@ -818,7 +831,8 @@ window.renderHeader = function(user) {
   // DB Config picks the teacher's Supabase project. Students never need it: the SSO finds their school from the PIN.
   const path = window.location.pathname;
   const studentPage = /(^|\/)(index\.html|quiz\.html|result\.html|student-history\.html|report(?:\.html)?)?$/.test(path) || path.endsWith('/');
-  const showDbConfig = Boolean(user) || (!student && !studentPage && !/role=student/.test(location.search));
+  const showDbConfig = !window.LEVELUP_REPORT_DEMO
+    && (Boolean(user) || (!student && !studentPage && !/role=student/.test(location.search)));
 
   let authSectionHtml = '';
   if (user) {

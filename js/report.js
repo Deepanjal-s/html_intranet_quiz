@@ -3,6 +3,7 @@
 // Teacher mode: the teacher who owns the quiz (Supabase session), read from the tables as before.
 // Student mode (?view=student, or no teacher session): the signed-in student's own result only, through the
 // SSO action 'result_report'. The server checks school and student; this page never uses window.supabaseClient then.
+// report.html?demo=1 shows a sample report from js/report-demo-data.js: nobody signed in, no network calls.
 document.addEventListener('DOMContentLoaded', async () => {
   const R = window.QuizReport;
   const container = document.getElementById('report-container');
@@ -13,13 +14,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   let onlyToRevise = true;
   let mode = null;
   let user = null;
+  const demo = window.LEVELUP_REPORT_DEMO === true;
 
   function studentLoginUrl() {
     const back = `report.html?${new URLSearchParams({ ...(resultId ? { result: resultId } : {}), view: 'student' })}`;
     return `login.html?role=student&redirect=${encodeURIComponent(back)}`;
   }
 
-  if (!wantsStudent) {
+  if (!demo && !wantsStudent) {
     user = await window.checkAuth();
     if (user) {
       try {
@@ -32,7 +34,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       mode = 'teacher';
     }
   }
-  if (!mode) {
+  if (!demo && !mode) {
     const student = await window.whenStudentReady();
     if (student) {
       mode = 'student';
@@ -104,6 +106,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       items,
       counts,
       subjects,
+      topics: R.topicRows(items, points),
       summary: R.overall(result, counts),
       meta: {
         studentName: result.student_name || 'Student',
@@ -186,6 +189,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  function loadDemoReport() {
+    const sample = window.QuizReportDemo;
+    const built = buildReport({
+      result: sample.result,
+      quizTitle: sample.result.quizzes && sample.result.quizzes.title,
+      questions: sample.bank,
+      responses: [],
+      layout: sample.layout,
+      sections: [],
+    });
+    built.meta.classSection = sample.classSection;
+    return { ...built, demo: true };
+  }
+
   function renderTile(label, value, colors, icon) {
     return `
       <div class="report-card bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center gap-4" data-tile="${label.toLowerCase()}">
@@ -215,7 +232,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       <div class="report-card bg-white border border-slate-200 rounded-2xl p-6 shadow-sm mb-5">
         <div class="flex flex-wrap items-start justify-between gap-6">
           <div class="min-w-0">
-            <p class="text-xs font-bold text-blue-600 uppercase tracking-wider">Student Test Report</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-xs font-bold text-blue-600 uppercase tracking-wider">Student Test Report</p>
+              ${report.demo ? '<span id="report-demo-label" class="text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-200 rounded-lg px-2 py-0.5">Sample data: made-up student and answers</span>' : ''}
+            </div>
             <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight mt-1" id="report-student">${escapeHtml(meta.studentName)}</h1>
             ${meta.admissionNumber ? `<p class="text-xs font-mono text-slate-500 mt-0.5">Admission No: ${escapeHtml(meta.admissionNumber)}</p>` : ''}
             <p class="text-sm text-slate-600 mt-2" id="report-details">${details.map(escapeHtml).join(' · ')}</p>
@@ -314,6 +334,46 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
   }
 
+  // Shown only when questions have chapter or topic tags (questions saved today have only a subject).
+  function renderTopics() {
+    const { topics } = report;
+    if (!topics.length) return '';
+    return `
+      <div class="report-card bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden mb-5">
+        <div class="px-6 py-4 border-b border-slate-100">
+          <h2 class="text-sm font-bold text-slate-900">Topic Priority</h2>
+          <p class="text-xs text-slate-500">Same marking as above. Lowest first.</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="min-w-full text-sm" id="report-topics">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-100">
+                <th class="px-6 py-3 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Topic</th>
+                <th class="px-4 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Correct</th>
+                <th class="px-4 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Wrong</th>
+                <th class="px-4 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Skipped</th>
+                <th class="px-6 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Marks %</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${topics.map((t) => `
+                <tr>
+                  <td class="px-6 py-3">
+                    <span class="font-semibold text-slate-800">${escapeHtml(t.name)}</span>
+                    <span class="block text-xs text-slate-500">${[t.subject, t.chapter].filter(Boolean).map(escapeHtml).join(' · ')}</span>
+                  </td>
+                  <td class="px-4 py-3 report-num text-emerald-700 font-semibold">${t.correct}</td>
+                  <td class="px-4 py-3 report-num text-rose-700 font-semibold">${t.wrong}</td>
+                  <td class="px-4 py-3 report-num text-amber-700 font-semibold">${t.skipped}</td>
+                  <td class="px-6 py-3 report-num font-bold text-slate-900">${formatPercent(t.percent)}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
   const STATUS_STYLE = {
     correct: 'text-emerald-700 bg-emerald-50 border-emerald-200',
     wrong: 'text-rose-700 bg-rose-50 border-rose-200',
@@ -362,7 +422,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         <div class="flex flex-wrap items-center gap-2 mb-2">
           <h3 class="text-sm font-bold text-slate-900">Question ${item.no}</h3>
           <span class="text-[11px] font-bold border rounded-lg px-2 py-0.5 ${STATUS_STYLE[item.status]}">${R.STATUS_LABEL[item.status]}</span>
-          <span class="text-xs text-slate-500">Subject: ${escapeHtml(item.subject)}</span>
+        </div>
+        <div class="flex flex-wrap gap-1.5 mb-2" data-tags>
+          ${R.tagsOf(item).map((t) => `<span class="report-tag min-w-0 text-[11px] leading-snug font-semibold text-slate-600 bg-slate-100 border border-slate-200 rounded-md px-2 py-0.5 break-words" data-tag="${t.label.toLowerCase()}" title="${t.label}">${escapeHtml(t.value)}</span>`).join('')}
         </div>
         <div class="text-sm text-slate-800 mb-3">${formatText(item.text)}</div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
@@ -438,6 +500,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
         ${renderMeaning()}
         ${renderSubjects()}
+        ${renderTopics()}
         ${renderQuestionsSection()}
       </div>
     `;
@@ -449,6 +512,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       onlyToRevise = e.target.checked;
       renderQuestionList();
     });
+  }
+
+  if (demo) {
+    // The Reports page needs a signed-in teacher, so the back link is hidden here.
+    const back = document.querySelector('a[href="reports.html"]');
+    if (back) back.hidden = true;
+    report = loadDemoReport();
+    render();
+    return;
   }
 
   if (!resultId) {

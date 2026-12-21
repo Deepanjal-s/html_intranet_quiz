@@ -36,6 +36,21 @@
     return String(question?.syllabus_tag || '').trim() || 'Untagged';
   }
 
+  // Optional finer tags. Questions saved today have only a subject; these stay '' then.
+  function tagOf(question, entry, name) {
+    return String(question?.[name] ?? entry?.[name] ?? '').trim();
+  }
+
+  // Chips shown above a question: whichever of Subject / Chapter / Topic / Subtopic the question has.
+  function tagsOf(item) {
+    return [
+      ['Subject', item.subject],
+      ['Chapter', item.chapter],
+      ['Topic', item.topic],
+      ['Subtopic', item.subtopic],
+    ].filter(([, value]) => value).map(([label, value]) => ({ label, value }));
+  }
+
   // Points per outcome. Paper (OMR) quizzes use the saved layout; online quizzes give 1 per correct answer.
   function pointsFor(result, layout) {
     if (result?.source === 'omr') {
@@ -88,6 +103,9 @@
         questionId: id,
         type,
         subject: subjectOf(question),
+        chapter: tagOf(question, entry, 'chapter'),
+        topic: tagOf(question, entry, 'topic'),
+        subtopic: tagOf(question, entry, 'subtopic'),
         text: String(question.question_text || entry.question_text || ''),
         options: optionsOf(question),
         yourAnswer,
@@ -113,19 +131,37 @@
     return (got / max) * 100;
   }
 
-  // Subjects, lowest marks percentage first (ties: more questions to revise first, then name).
-  function subjectRows(items, points) {
-    const bySubject = new Map();
+  // Groups counted items by key(item) (items with an empty key are left out), lowest marks percentage first
+  // (ties: more questions to revise first, then name).
+  function groupRows(items, points, key, describe) {
+    const groups = new Map();
     items.filter((i) => COUNTED.includes(i.status)).forEach((item) => {
-      if (!bySubject.has(item.subject)) bySubject.set(item.subject, []);
-      bySubject.get(item.subject).push(item);
+      const k = key(item);
+      if (!k) return;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(item);
     });
-    return [...bySubject.entries()]
-      .map(([subject, list]) => {
+    return [...groups.values()]
+      .map((list) => {
         const counts = countStatuses(list);
-        return { subject, ...counts, toRevise: counts.wrong + counts.skipped, percent: marksPercent(counts, points) };
+        return { ...describe(list[0]), ...counts, toRevise: counts.wrong + counts.skipped, percent: marksPercent(counts, points) };
       })
-      .sort((a, b) => a.percent - b.percent || b.toRevise - a.toRevise || a.subject.localeCompare(b.subject));
+      .sort((a, b) => a.percent - b.percent || b.toRevise - a.toRevise || a.name.localeCompare(b.name));
+  }
+
+  function subjectRows(items, points) {
+    return groupRows(items, points, (i) => i.subject, (i) => ({ name: i.subject, subject: i.subject }));
+  }
+
+  // Topics (or the chapter when a question has no topic), within their subject and chapter.
+  // Empty when no question has a chapter or topic tag.
+  function topicRows(items, points) {
+    return groupRows(
+      items,
+      points,
+      (i) => ((i.topic || i.chapter) ? [i.subject, i.chapter, i.topic].join('\u0000') : ''),
+      (i) => ({ name: i.topic || i.chapter, subject: i.subject, chapter: i.topic ? i.chapter : '', topic: i.topic }),
+    );
   }
 
   // Headline: correct answers out of the questions marked (like "46/60 correct, 77%").
@@ -185,7 +221,7 @@
   }
 
   const api = {
-    toLetters, letterForAnswer, pointsFor, buildItems, countStatuses, marksPercent, subjectRows, overall,
+    toLetters, letterForAnswer, pointsFor, buildItems, countStatuses, marksPercent, subjectRows, topicRows, tagsOf, overall,
     meaning, reviseFirst, orderForRevision, answerLabel, buildCsv, STATUS_LABEL,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
