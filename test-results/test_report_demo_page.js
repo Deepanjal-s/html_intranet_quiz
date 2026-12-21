@@ -89,10 +89,19 @@ function offHost(requests, origin) {
     check((await page.locator('#report-rule').innerText()) === '+3 correct, −1 wrong, 0 skipped', 'Marking rule +3/−1/0');
     const subjects = await page.locator('#report-subjects tbody tr td:first-child').allInnerTexts();
     check(subjects.length === 4 && subjects[0] === 'Mathematics', `Subject table: 4 subjects, Mathematics lowest (${subjects.join(', ')})`);
-    const topicRows = await page.locator('#report-topics tbody tr').count();
-    check(topicRows === 11, `Topic table has 11 topics (${topicRows})`);
-    const topicSubjects = await page.locator('#report-topics tbody tr td:first-child span:last-child').allInnerTexts();
-    check(topicSubjects.every((t) => /^(Mathematics|Physics|Chemistry|Biology) · /.test(t)), 'Each topic row names its subject and chapter');
+    // Chapter Priority: one row per chapter (lowest first); the second line names the subject and the chapter's topics.
+    check(await page.locator('#report-topics').count() === 0, 'No per-topic table any more');
+    const chapterNames = await page.locator('#report-chapters tbody tr td:first-child span:first-child').allInnerTexts();
+    check(chapterNames.length === 9 && chapterNames[0] === 'Linear Equations in One Variable', `Chapter table: 9 chapters, Linear Equations lowest (${chapterNames.length}: ${chapterNames[0]})`);
+    const chapterLines = await page.locator('#report-chapters [data-chapter-topics]').allInnerTexts();
+    check(chapterLines.every((t) => /^(Mathematics|Physics|Chemistry|Biology) · ./.test(t)), 'Each chapter row names its subject and topics');
+    check(chapterLines.includes('Biology · Friendly microorganisms, Harmful microorganisms'), 'A chapter with two topics lists both');
+    // Revise First: the weakest topics, each with its subject and chapter.
+    const revise = page.locator('#report-revise-first li');
+    check(await revise.count() === 3, 'Revise First lists 3 entries');
+    check(JSON.stringify(await revise.evaluateAll((els) => els.map((e) => e.dataset.revise))) === '["topic","topic","topic"]', 'Revise First entries are topics');
+    const firstRevise = await revise.first().innerText();
+    check(firstRevise.includes('Harmful microorganisms') && firstRevise.includes('Biology · Microorganisms: Friend and Foe'), `Revise First starts with the weakest topic (${firstRevise.replace(/\s+/g, ' ')})`);
     check(await page.locator('#db-config-header-btn').count() === 0, 'No DB Config button');
     check(await page.locator('#supabase-config-modal:visible').count() === 0, 'No DB Config dialog');
     check(await page.locator('a[href="reports.html"]').first().isHidden(), 'Back to Reports link hidden');
@@ -123,6 +132,7 @@ function offHost(requests, origin) {
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#btnDownloadCsv')]);
     const csv = fs.readFileSync(await download.path(), 'utf8');
     check(csv.includes('Demo Student (sample)') && csv.split('\r\n').length === 25, 'CSV download has the 24 sample rows');
+    check(csv.includes('"Subject","Chapter","Topic","Subtopic"') && csv.includes('"Mathematics","Rational Numbers","Inequalities","Solving a simple inequality"'), 'CSV has Chapter, Topic and Subtopic columns');
 
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.waitForTimeout(300);
@@ -148,7 +158,7 @@ function offHost(requests, origin) {
     check(failures.length === 0, `Sub-path: every file found under ${SUB}/ ${failures.join(' | ')}`);
     check(requests.filter((u) => u.startsWith(subOrigin)).every((u) => new URL(u).pathname.startsWith(`${SUB}/`)), 'Sub-path: every request stays under the sub-path');
     check(offHost(requests, subOrigin).length === 0, 'Sub-path: zero requests to other hosts');
-    check(await page.locator('#report-topics').count() === 1 && await page.locator('[data-tags]').count() > 0, 'Sub-path: tables and chips render');
+    check(await page.locator('#report-chapters').count() === 1 && await page.locator('[data-tags]').count() > 0, 'Sub-path: tables and chips render');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     check(overflow <= 0, `Mobile: no sideways scrolling (overflow ${overflow}px)`);
     const chipOverflow = await page.locator('[data-tag]').evaluateAll((els) => els.filter((el) => {

@@ -14,7 +14,10 @@ create table public.question_bank (
     id uuid default uuid_generate_v4() primary key,
     teacher_id uuid references public.profiles(id) on delete cascade not null,
     type text not null default 'MCQ', -- 'MCQ', 'FIB', or 'Short Answer'
-    syllabus_tag text not null,
+    syllabus_tag text not null, -- the subject, e.g. 'Mathematics'
+    chapter text, -- optional finer tags (four tags: Subject / Chapter / Topic / Subtopic)
+    topic text,
+    subtopic text,
     question_text text not null,
     option_a text, -- nullable for FIB / Short Answer
     option_b text, -- nullable for FIB / Short Answer

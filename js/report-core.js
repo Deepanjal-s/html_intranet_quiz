@@ -144,7 +144,7 @@
     return [...groups.values()]
       .map((list) => {
         const counts = countStatuses(list);
-        return { ...describe(list[0]), ...counts, toRevise: counts.wrong + counts.skipped, percent: marksPercent(counts, points) };
+        return { ...describe(list[0], list), ...counts, toRevise: counts.wrong + counts.skipped, percent: marksPercent(counts, points) };
       })
       .sort((a, b) => a.percent - b.percent || b.toRevise - a.toRevise || a.name.localeCompare(b.name));
   }
@@ -153,15 +153,35 @@
     return groupRows(items, points, (i) => i.subject, (i) => ({ name: i.subject, subject: i.subject }));
   }
 
-  // Topics (or the chapter when a question has no topic), within their subject and chapter.
-  // Empty when no question has a chapter or topic tag.
-  function topicRows(items, points) {
+  // Topics in a group, most questions first (ties: name), without blanks.
+  function topicsIn(list) {
+    const counts = new Map();
+    list.forEach((i) => { if (i.topic) counts.set(i.topic, (counts.get(i.topic) || 0) + 1); });
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
+  }
+
+  // One row per chapter, within its subject. A single topic has only 1-3 questions, too few to rank, so the table
+  // groups by chapter and lists the chapter's topics as a second line. Empty when no question has a chapter.
+  function chapterRows(items, points) {
     return groupRows(
       items,
       points,
-      (i) => ((i.topic || i.chapter) ? [i.subject, i.chapter, i.topic].join('\u0000') : ''),
-      (i) => ({ name: i.topic || i.chapter, subject: i.subject, chapter: i.topic ? i.chapter : '', topic: i.topic }),
+      (i) => (i.chapter ? [i.subject, i.chapter].join('\u0000') : ''),
+      (i, list) => ({ name: i.chapter, subject: i.subject, chapter: i.chapter, topics: topicsIn(list) }),
     );
+  }
+
+  // "Revise First": the weakest topics (lowest marks % first). A question without a topic counts under its subject.
+  function reviseFirstTopics(items, points, limit = 3) {
+    const rows = groupRows(
+      items,
+      points,
+      (i) => (i.topic ? ['t', i.subject, i.chapter, i.topic] : ['s', i.subject]).join('\u0000'),
+      (i) => (i.topic
+        ? { name: i.topic, subject: i.subject, chapter: i.chapter, topic: i.topic, isTopic: true }
+        : { name: i.subject, subject: i.subject, chapter: '', topic: '', isTopic: false }),
+    );
+    return rows.filter((r) => r.toRevise > 0).slice(0, limit);
   }
 
   // Headline: correct answers out of the questions marked (like "46/60 correct, 77%").
@@ -208,11 +228,11 @@
   }
 
   function buildCsv(meta, items) {
-    const header = ['Student', 'Admission No', 'Class', 'Quiz', 'Date', 'Q No', 'Subject', 'Question', 'Status',
-      'Your Answer', 'Correct Answer', 'Option A', 'Option B', 'Option C', 'Option D', 'Marks'];
+    const header = ['Student', 'Admission No', 'Class', 'Quiz', 'Date', 'Q No', 'Subject', 'Chapter', 'Topic', 'Subtopic',
+      'Question', 'Status', 'Your Answer', 'Correct Answer', 'Option A', 'Option B', 'Option C', 'Option D', 'Marks'];
     const rows = items.map((item) => [
       meta.studentName, meta.admissionNumber, meta.classSection, meta.quizTitle, meta.date,
-      item.no, item.subject, item.text, STATUS_LABEL[item.status] || item.status,
+      item.no, item.subject, item.chapter || '', item.topic || '', item.subtopic || '', item.text, STATUS_LABEL[item.status] || item.status,
       item.yourAnswer.join(', '), item.correctAnswer.join(', '),
       item.options.A ?? '', item.options.B ?? '', item.options.C ?? '', item.options.D ?? '',
       item.marks ?? '',
@@ -221,7 +241,7 @@
   }
 
   const api = {
-    toLetters, letterForAnswer, pointsFor, buildItems, countStatuses, marksPercent, subjectRows, topicRows, tagsOf, overall,
+    toLetters, letterForAnswer, pointsFor, buildItems, countStatuses, marksPercent, subjectRows, chapterRows, reviseFirstTopics, tagsOf, overall,
     meaning, reviseFirst, orderForRevision, answerLabel, buildCsv, STATUS_LABEL,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

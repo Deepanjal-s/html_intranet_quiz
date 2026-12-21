@@ -145,7 +145,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 Output ONLY a raw CSV block. Do not include markdown brackets (\`\`\`) or any introductory text.
 
 Use these exact headers in the first row:
-type,question,option1,option2,option3,option4,correct_option,subject
+type,question,option1,option2,option3,option4,correct_option,subject,chapter,topic,subtopic
 
 Rules:
 1. 'type' can be: MCQ, FIB, Short Answer, CODE, HTML, CSS, JavaScript, or Java. Use CODE or HTML for an HTML exercise, and the explicit language type for CSS, JavaScript, or Java.
@@ -155,7 +155,8 @@ Rules:
 5. Put exactly one __BLANK__ marker in the starter code as a valid comment, where the student should add the missing code. Use <!-- __BLANK__ --> for HTML, /* __BLANK__ */ for CSS, and // __BLANK__ on its own line for JavaScript or Java. Do not remove code that the starter depends on to render, run, or compile. For example, show an animal list with Cat and Dog already in it, then ask the student to add Rabbit. The starter preview should show Cat and Dog. After the change, it should show all three.
 6. For CSS, use selectors from the preview sample (#app, h1, p, or button) so the missing rule produces an observable change. For JavaScript, use the existing page or console output to show the difference. For Java, make the starter compile and produce partial output when run.
 7. Leave option1 through option4 blank for code questions. Put the full completed code only in 'correct_option'. It should be identical to the starter except for replacing the entire __BLANK__ comment with the missing code. Check that the full answer does not appear in 'question'.
-8. Keep real line breaks inside double-quoted CSV fields. Quote fields with commas, double quotes, or line breaks and escape embedded double quotes by doubling them. Do not wrap any code in Markdown fences.
+8. 'subject' is the subject (for example Mathematics). 'chapter', 'topic' and 'subtopic' narrow it down (for example Rational Numbers, Properties of rational numbers, Closure under addition). They are optional: leave them blank if unsure.
+9. Keep real line breaks inside double-quoted CSV fields. Quote fields with commas, double quotes, or line breaks and escape embedded double quotes by doubling them. Do not wrap any code in Markdown fences.
 
 Example of one CSV row (generate new exercises for the requested topic):
 HTML,"Add Rabbit as a third animal and submit the complete HTML.
@@ -167,7 +168,7 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
   <li>Cat</li>
   <li>Dog</li>
   <li>Rabbit</li>
-</ul>",HTML`;
+</ul>",HTML,Lists,Unordered lists,Adding a list item`;
 
       try {
         if (typeof window.copyToClipboard === 'function') {
@@ -351,6 +352,7 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
             </button>
           </div>
 
+          ${tagChipsHtml(q)}
           <p class="text-slate-900 font-semibold mb-4 pr-8 formatted-content">${formatQuestionText(q.question_text)}</p>
 
           ${optionsHtml}
@@ -493,8 +495,13 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
       return;
     }
 
-    const recordsToInsert = dataRows.map(row => {
+    // Optional Chapter / Topic / Subtopic columns (js/question-import.js). Old CSVs have none: those rows
+    // import exactly as before.
+    const tagsByRow = window.QuestionImport.tagFields(dataRows);
+
+    const recordsToInsert = dataRows.map((row, rowIndex) => {
       const qType = normalizeQuestionType(row.type);
+      const tags = tagsByRow[rowIndex];
 
       return {
         teacher_id: user.id,
@@ -505,7 +512,8 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
         option_c: (row.option3 || '').trim(),
         option_d: (row.option4 || '').trim(),
         correct_option: (row.correct_option || row['correct_option '] || '').trim(),
-        syllabus_tag: (row.subject || row.syllabus_tag || 'General').trim()
+        syllabus_tag: (row.subject || row.syllabus_tag || 'General').trim(),
+        ...tags
       };
     });
 
@@ -551,8 +559,11 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
       fetchQuestions();
     } catch (err) {
       console.error('Error bulk importing questions:', err);
-      alert(err.message || 'Failed to import CSV questions.');
-      window.showToast(err.message || 'Failed to import CSV questions.', 'error');
+      const message = window.QuestionImport.missingTagColumns(err)
+        ? 'This database does not have the Chapter / Topic / Subtopic columns yet. Ask the admin to run supabase_question_tags.sql (or the school\'s migration 012), or remove those three columns from the CSV.'
+        : (err.message || 'Failed to import CSV questions.');
+      alert(message);
+      window.showToast(message, 'error');
     }
   }
 
@@ -738,6 +749,17 @@ HTML,"Add Rabbit as a third animal and submit the complete HTML.
       return `${questions.length} questions registered total. Select a syllabus tag or question type to filter.`;
     }
     return `${filteredCount} of ${questions.length} questions match the selected ${getActiveFilterLabel()}.`;
+  }
+
+  // Chapter / Topic / Subtopic chips under the question header (only the ones the question has).
+  function tagChipsHtml(q) {
+    const chips = window.QuestionImport.tagChips(q);
+    if (!chips.length) return '';
+    return `
+      <div class="flex flex-wrap gap-1.5 mb-3" data-question-tags>
+        ${chips.map(chip => `<span class="min-w-0 text-[11px] leading-snug font-semibold text-slate-600 bg-slate-100 border border-slate-200 rounded-md px-2 py-0.5 break-words" style="max-width: 100%" data-tag="${chip.name}" title="${chip.label}">${escapeHtml(chip.value)}</span>`).join('')}
+      </div>
+    `;
   }
 
   // Helper function to escape HTML
