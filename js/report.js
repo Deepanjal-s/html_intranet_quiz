@@ -1,15 +1,59 @@
 // js/report.js
-// Single-student report: report.html?result=<student_results id>. Only the teacher who owns the quiz can open it.
+// Single-student report: report.html?result=<student_results id>.
+// Teacher mode: the teacher who owns the quiz (Supabase session), read from the tables as before.
+// Student mode (?view=student, or no teacher session): the signed-in student's own result only, through the
+// SSO action 'result_report'. The server checks school and student; this page never uses window.supabaseClient then.
 document.addEventListener('DOMContentLoaded', async () => {
-  const user = await window.checkAuth();
-  if (!user) return;
-  window.renderHeader(user);
-
   const R = window.QuizReport;
   const container = document.getElementById('report-container');
-  const resultId = new URLSearchParams(location.search).get('result');
+  const params = new URLSearchParams(location.search);
+  const resultId = params.get('result');
+  const wantsStudent = params.get('view') === 'student';
   let report = null;
   let onlyToRevise = true;
+  let mode = null;
+  let user = null;
+
+  function studentLoginUrl() {
+    const back = `report.html?${new URLSearchParams({ ...(resultId ? { result: resultId } : {}), view: 'student' })}`;
+    return `login.html?role=student&redirect=${encodeURIComponent(back)}`;
+  }
+
+  if (!wantsStudent) {
+    user = await window.checkAuth();
+    if (user) {
+      try {
+        await window.ensureTeacherProfile(user);
+      } catch (err) {
+        console.error('Failed to ensure teacher profile:', err);
+        window.showToast('Could not prepare your teacher account. Please sign in again.', 'error');
+        return;
+      }
+      mode = 'teacher';
+    }
+  }
+  if (!mode) {
+    const student = await window.whenStudentReady();
+    if (student) {
+      mode = 'student';
+    } else {
+      // Signed out. A student link goes to the student sign-in; an old teacher link to the teacher sign-in.
+      window.location.replace(wantsStudent ? studentLoginUrl() : 'login.html');
+      return;
+    }
+  }
+  const isStudent = mode === 'student';
+  window.renderHeader(isStudent ? null : user);
+  if (isStudent) {
+    const back = document.getElementById('report-back-link');
+    if (back) {
+      back.href = 'student-history.html';
+      back.lastElementChild.textContent = 'Back to my submissions';
+    }
+    window.addEventListener('levelup-student-change', () => {
+      if (!window.getStudentSession()) window.location.replace(studentLoginUrl());
+    });
+  }
 
   function escapeHtml(str) {
     return window.escapeHtml(str == null ? '' : String(str));
@@ -43,7 +87,35 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (window.lucide) window.lucide.createIcons();
   }
 
-  async function loadReport() {
+  // Same input for report-core.js in both modes, so the page looks the same.
+  function buildReport({ result, quizTitle, questions, responses, layout, sections }) {
+    const bankById = new Map();
+    (questions || []).forEach((q) => { if (q && q.id != null) bankById.set(String(q.id), q); });
+    const classSection = (sections || [])
+      .map((s) => `Class ${s.class} - ${s.section} (${s.academic_year})`)
+      .join(' / ');
+    const points = R.pointsFor(result, layout);
+    const items = R.buildItems(result, bankById, responses || []);
+    const counts = R.countStatuses(items);
+    const subjects = R.subjectRows(items, points);
+    return {
+      result,
+      points,
+      items,
+      counts,
+      subjects,
+      summary: R.overall(result, counts),
+      meta: {
+        studentName: result.student_name || 'Student',
+        admissionNumber: result.admission_number || '',
+        classSection,
+        quizTitle: quizTitle || 'Quiz',
+        date: formatDate(result.completed_at),
+      },
+    };
+  }
+
+  async function loadTeacherReport() {
     const db = window.supabaseClient;
     const { data: result, error } = await db
       .from('student_results')
@@ -68,11 +140,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (layoutRes.error) console.warn('[Report] Could not read the paper marking scheme:', layoutRes.error);
     if (sectionsRes.error) console.warn('[Report] Could not read the class section:', sectionsRes.error);
 
-    const bankById = new Map();
-    (linksRes.data || []).forEach((link) => {
-      if (link.question_bank) bankById.set(String(link.question_bank.id), link.question_bank);
-    });
-
     let responses = [];
     if (!Array.isArray(result.response_snapshot) || result.response_snapshot.length === 0) {
       const { data, error: respError } = await db
@@ -83,30 +150,40 @@ document.addEventListener('DOMContentLoaded', async () => {
       responses = data || [];
     }
 
-    const sections = sectionsRes.data || [];
-    const classSection = sections
-      .map((s) => `Class ${s.class} - ${s.section} (${s.academic_year})`)
-      .join(' / ');
-
-    const points = R.pointsFor(result, layoutRes.data);
-    const items = R.buildItems(result, bankById, responses);
-    const counts = R.countStatuses(items);
-    const subjects = R.subjectRows(items, points);
-    return {
+    return buildReport({
       result,
-      points,
-      items,
-      counts,
-      subjects,
-      summary: R.overall(result, counts),
-      meta: {
-        studentName: result.student_name || 'Student',
-        admissionNumber: result.admission_number || '',
-        classSection,
-        quizTitle: result.quizzes.title || 'Quiz',
-        date: formatDate(result.completed_at),
-      },
-    };
+      quizTitle: result.quizzes.title,
+      questions: (linksRes.data || []).map((link) => link.question_bank).filter(Boolean),
+      responses,
+      layout: layoutRes.data,
+      sections: sectionsRes.data || [],
+    });
+  }
+
+  // The server returns only this student's own result; anything else is the error "Result not found.".
+  async function loadStudentReport() {
+    let data;
+    try {
+      data = await window.levelupAction('result_report', { result_id: resultId });
+    } catch (err) {
+      if (err.status === 401) {
+        window.location.replace(studentLoginUrl());
+        return { redirected: true };
+      }
+      // An SSO server without migration 010 does not know the action yet.
+      if (err.code === 'INVALID_ACTION' || /Unknown quiz action/i.test(err.message || '')) return { unavailable: true };
+      if (/Result not found/i.test(err.message || '')) return null;
+      throw err;
+    }
+    if (!data || !data.result) return null;
+    return buildReport({
+      result: data.result,
+      quizTitle: data.title,
+      questions: data.questions,
+      responses: data.responses,
+      layout: data.layout,
+      sections: data.sections,
+    });
   }
 
   function renderTile(label, value, colors, icon) {
@@ -157,10 +234,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             <i data-lucide="printer" class="w-4 h-4"></i>
             Print
           </button>
-          <button type="button" id="btnDownloadCsv" class="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs shadow-sm transition cursor-pointer">
+          ${isStudent ? '' : `<button type="button" id="btnDownloadCsv" class="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs shadow-sm transition cursor-pointer">
             <i data-lucide="download" class="w-4 h-4"></i>
             Download CSV
-          </button>
+          </button>`}
         </div>
       </div>
     `;
@@ -366,7 +443,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
     renderQuestionList();
     document.getElementById('btnPrintReport').addEventListener('click', () => window.print());
-    document.getElementById('btnDownloadCsv').addEventListener('click', downloadCsv);
+    const csvButton = document.getElementById('btnDownloadCsv');
+    if (csvButton) csvButton.addEventListener('click', downloadCsv);
     document.getElementById('toggleOnlyRevise').addEventListener('change', (e) => {
       onlyToRevise = e.target.checked;
       renderQuestionList();
@@ -374,14 +452,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   if (!resultId) {
-    showMessage('No report selected', 'Open a report from the Report button on the Reports page.');
+    showMessage('No report selected', isStudent
+      ? 'Open a report from My submissions.'
+      : 'Open a report from the Report button on the Reports page.');
     return;
   }
 
   try {
-    report = await loadReport();
-    if (!report) {
-      showMessage('Report not found', 'This result does not exist or belongs to a quiz you do not own.');
+    report = isStudent ? await loadStudentReport() : await loadTeacherReport();
+    if (report && report.redirected) {
+      report = null;
+    } else if (report && report.unavailable) {
+      report = null;
+      showMessage('Reports for students are not available yet', 'Your teacher can still show you this report. Your marks are on My submissions.');
+    } else if (!report) {
+      showMessage('Report not found', isStudent
+        ? 'This result does not exist or is not yours. Open a report from My submissions.'
+        : 'This result does not exist or belongs to a quiz you do not own.');
     } else if (report.forbidden) {
       report = null;
       showMessage('Not your quiz', 'Only the teacher who owns this quiz can open this report.');
