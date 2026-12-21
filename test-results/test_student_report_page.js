@@ -195,6 +195,125 @@ function check(condition, message) {
   await page.waitForSelector('text=Not your quiz', { timeout: 15000 });
   check(true, 'Result of a quiz owned by someone else is refused');
 
+  // ---------- Student mode: the signed-in student's own result through the SSO action (mocked) ----------
+  const STUDENT = { name: 'Asha Verma', admission_number: 'MOCK-801', class: '8', section: 'A' };
+  const reportData = {
+    result: { ...result, quizzes: undefined },
+    title: quiz.title,
+    questions: bank.map(({ teacher_id, ...q }) => q),
+    responses: [],
+    layout: { points_correct: 3, points_wrong: -1, points_skipped: 0 },
+    sections: [{ academic_year: '2026-27', class: '8', section: 'A' }],
+  };
+  const history = {
+    choice: [],
+    regular: [
+      { title: quiz.title, score, total_questions: 12, submitted_at: '2026-12-19T10:00:00Z', result_id: RESULT_ID, access_code: 'MOCK8', source: 'omr', max_score: 36 },
+      { title: 'Online practice (mock)', score: 4, total_questions: 5, submitted_at: '2026-12-18T10:00:00Z', result_id: OTHER_RESULT_ID, access_code: 'MOCK9', source: 'online', max_score: null },
+    ],
+  };
+
+  async function studentContext({ signedIn = true, reportAction = 'ok', width = 1280 } = {}) {
+    const ctx = await browser.newContext({ viewport: { width, height: 900 } });
+    const seen = { supabase: [], actions: [] };
+    // A shared computer may still have the teacher's project saved, but no teacher session.
+    await ctx.addInitScript((url) => {
+      localStorage.setItem('SUPABASE_URL', url);
+      localStorage.setItem('SUPABASE_ANON_KEY', 'mock-anon-key');
+    }, MOCK);
+    await ctx.route(`${MOCK}/**`, (route) => { seen.supabase.push(route.request().url()); return route.abort(); });
+    await ctx.route(/^https?:\/\/(?!localhost)/, (route) => (route.request().url().startsWith(MOCK) ? route.fallback() : route.abort()));
+    await ctx.route('http://localhost:3001/**', async (route) => {
+      const req = route.request();
+      const cors = { 'access-control-allow-origin': base, 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'content-type,x-csrf-token', 'access-control-allow-methods': 'GET,POST' };
+      const json = (status, body) => route.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(body) });
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const url = new URL(req.url());
+      if (!signedIn) return json(401, { error: { code: 'SIGN_IN_REQUIRED', message: 'Sign in again.' } });
+      if (url.pathname === '/api/auth/session') return json(200, { student: { name: STUDENT.name }, csrfToken: 'mock-csrf', accountKey: 'mock' });
+      if (url.pathname === '/api/apps/levelup/action') {
+        const { action, payload } = JSON.parse(req.postData() || '{}');
+        seen.actions.push({ action, payload, csrf: req.headers()['x-csrf-token'] });
+        if (action === 'profile') return json(200, { data: STUDENT });
+        if (action === 'history') return json(200, { data: history });
+        if (action === 'result_report') {
+          if (reportAction === 'old-server') return json(400, { error: { code: 'INVALID_ACTION', message: 'Choose profile, open, start with an object payload.' } });
+          if (payload && payload.result_id === RESULT_ID) return json(200, { data: reportData });
+          return json(400, { error: { code: 'QUIZ_RULE', message: 'Result not found.' } });
+        }
+        return json(400, { error: { code: 'INVALID_ACTION', message: 'Not mocked.' } });
+      }
+      return json(404, { error: { code: 'NOT_FOUND', message: 'Not mocked.' } });
+    });
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => console.log('  pageerror (student):', e.message));
+    return { ctx, page: p, seen };
+  }
+
+  {
+    const { ctx, page: sp, seen } = await studentContext();
+    await sp.goto(`${base}/report.html?result=${RESULT_ID}&view=student`);
+    await sp.waitForSelector('#report-questions article', { timeout: 15000 });
+    check(await sp.locator('#report-student').innerText() === 'Asha Verma', 'Student mode: own report opens');
+    check(await sp.locator('#report-headline').innerText() === '7/12 correct, 58%', 'Student mode: same headline as teacher mode');
+    check((await sp.locator('#report-marks').innerText()).includes('Marks: 18 / 36'), 'Student mode: same marks line');
+    const stile = (name) => sp.locator(`[data-tile="${name}"] [data-tile-value]`).innerText();
+    check(await stile('correct') === '7' && await stile('wrong') === '3' && await stile('skipped') === '2', 'Student mode: same tiles 7 / 3 / 2');
+    const ssubjects = await sp.locator('#report-subjects tbody tr td:first-child').allInnerTexts();
+    check(JSON.stringify(ssubjects) === JSON.stringify(['Class 8 Biology', 'Class 8 Maths', 'Class 8 Physics', 'Class 8 Chemistry']), 'Student mode: same subject order');
+    check((await sp.locator('#report-details').innerText()).includes('Class 8 - A (2026-27)'), 'Student mode: own class section shown');
+    check((await sp.locator('[data-question-no="10"] [data-correct-answer]').innerText()) === 'A. Bacteria; B. Fungi; C. Protozoa', 'Student mode: answer key shown (decision 1)');
+    check(await sp.locator('#btnDownloadCsv').count() === 0, 'Student mode: CSV button hidden (decision 2)');
+    check(await sp.locator('#btnPrintReport').isVisible(), 'Student mode: Print kept');
+    const back = sp.locator('#report-back-link');
+    check(await back.getAttribute('href') === 'student-history.html' && (await back.innerText()).trim() === 'Back to my submissions', 'Student mode: back link goes to My submissions');
+    check(await sp.locator('#student-logout-btn').count() === 1 && await sp.locator('#db-config-header-btn').count() === 0 && await sp.locator('#logout-btn').count() === 0, 'Student mode: student header, no DB Config, no teacher logout');
+    check(seen.supabase.filter((u) => u.includes('/rest/v1/')).length === 0, `Student mode: no Supabase REST request (${seen.supabase.length} Supabase requests in all)`);
+    const call = seen.actions.find((a) => a.action === 'result_report');
+    check(Boolean(call) && call.payload.result_id === RESULT_ID && call.csrf === 'mock-csrf', 'Student mode: loads through the SSO action result_report with CSRF');
+    await sp.locator('label:has(#toggleOnlyRevise)').click();
+    check(await sp.locator('#report-questions article').count() === 12, 'Student mode: toggle shows all 12');
+
+    // No view=student and no teacher session: still the student's own report.
+    await sp.goto(`${base}/report.html?result=${RESULT_ID}`);
+    await sp.waitForSelector('#report-questions article', { timeout: 15000 });
+    check(await sp.locator('#btnDownloadCsv').count() === 0 && await sp.locator('#report-student').innerText() === 'Asha Verma', 'No teacher session: opens in student mode');
+
+    // Another student's result (or any id that is not theirs): the server refuses, the page shows nothing of it.
+    await sp.goto(`${base}/report.html?result=${OTHER_RESULT_ID}&view=student`);
+    await sp.waitForSelector('text=Report not found', { timeout: 15000 });
+    const body = await sp.locator('#report-container').innerText();
+    check(body.includes('not yours') && body.includes('My submissions') && await sp.locator('#report-questions').count() === 0, "Another student's result id: 'Report not found', no data");
+    if (shots) await sp.screenshot({ path: path.join(shots, 'mock-student-report-not-found.png') });
+
+    // Student history: a View report link on each saved result.
+    await sp.goto(`${base}/student-history.html`);
+    await sp.waitForSelector('[data-report-link]', { timeout: 15000 });
+    const links = await sp.locator('[data-report-link]').evaluateAll((els) => els.map((e) => e.getAttribute('href')));
+    check(JSON.stringify(links) === JSON.stringify([`report.html?result=${RESULT_ID}&view=student`, `report.html?result=${OTHER_RESULT_ID}&view=student`]), 'Student history: View report link on each result');
+    await sp.locator('[data-report-link]').first().click();
+    await sp.waitForSelector('#report-questions article', { timeout: 15000 });
+    check(sp.url().endsWith(`report.html?result=${RESULT_ID}&view=student`), 'Student history: View report opens the report');
+    await ctx.close();
+  }
+
+  {
+    const { ctx, page: sp } = await studentContext({ signedIn: false });
+    await sp.goto(`${base}/report.html?result=${RESULT_ID}&view=student`);
+    await sp.waitForURL(/login\.html/, { timeout: 15000 });
+    const u = new URL(sp.url());
+    check(u.searchParams.get('role') === 'student' && u.searchParams.get('redirect') === `report.html?result=${RESULT_ID}&view=student`, `Signed out: redirected to student sign-in with a way back (${u.pathname}${u.search})`);
+    await ctx.close();
+  }
+
+  {
+    const { ctx, page: sp } = await studentContext({ reportAction: 'old-server' });
+    await sp.goto(`${base}/report.html?result=${RESULT_ID}&view=student`);
+    await sp.waitForSelector('text=Reports for students are not available yet', { timeout: 15000 });
+    check(true, 'SSO without migration 010: clear "not available yet" message');
+    await ctx.close();
+  }
+
   await browser.close();
   server.close();
   console.log(`\n${pass} passed, ${fail} failed`);

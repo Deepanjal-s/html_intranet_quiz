@@ -157,6 +157,13 @@
           link.href = 'student-history.html?' + new URLSearchParams(query);
           card.append(link);
         }
+        // Online and paper results saved with this student's id open as a full report (only their own; checked by the server).
+        if (!entry.quiz_id && entry.result_id) {
+          const report = element('a', 'View report', `${card.querySelector('a') ? 'ml-4 ' : ''}inline-block text-sm font-semibold text-blue-700 underline`);
+          report.href = 'report.html?' + new URLSearchParams({ result: entry.result_id, view: 'student' });
+          report.dataset.reportLink = '';
+          card.append(report);
+        }
         container.append(card);
       }
     } catch (error) {

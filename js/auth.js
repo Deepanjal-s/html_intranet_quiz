@@ -541,7 +541,8 @@ window.checkAuth = async function(requiredRole = 'teacher') {
   const isTeacherPage = path.includes('dashboard') || 
                         path.includes('questions') || 
                         path.includes('create') || 
-                        path.includes('report'); // reports.html and report.html
+                        path.includes('reports'); // reports.html only. report.html is shared: teachers and
+                                                  // students (own results); js/report.js decides and redirects.
 
   // Ensure supabase client is ready before checking auth
   if (typeof window.ensureSupabaseClient === 'function') {
@@ -816,7 +817,7 @@ window.renderHeader = function(user) {
   const configName = displayConfigName('DB Config');
   // DB Config picks the teacher's Supabase project. Students never need it: the SSO finds their school from the PIN.
   const path = window.location.pathname;
-  const studentPage = /(^|\/)(index\.html|quiz\.html|result\.html|student-history\.html)?$/.test(path) || path.endsWith('/');
+  const studentPage = /(^|\/)(index\.html|quiz\.html|result\.html|student-history\.html|report(?:\.html)?)?$/.test(path) || path.endsWith('/');
   const showDbConfig = Boolean(user) || (!student && !studentPage && !/role=student/.test(location.search));
 
   let authSectionHtml = '';
