@@ -291,9 +291,22 @@ function check(condition, message) {
     await sp.waitForSelector('[data-report-link]', { timeout: 15000 });
     const links = await sp.locator('[data-report-link]').evaluateAll((els) => els.map((e) => e.getAttribute('href')));
     check(JSON.stringify(links) === JSON.stringify([`report.html?result=${RESULT_ID}&view=student`, `report.html?result=${OTHER_RESULT_ID}&view=student`]), 'Student history: View report link on each result');
+    const gap = await sp.locator('[data-report-link]').first().evaluate((a) => { const prev = a.previousElementSibling; return prev && prev.tagName === 'A' ? a.getBoundingClientRect().left - prev.getBoundingClientRect().right : null; });
+    check(gap !== null && gap >= 12, `Student history: "View result" and "View report" are spaced apart (${gap}px)`);
+    if (shots) await sp.screenshot({ path: path.join(shots, 'mock-student-history.png') });
     await sp.locator('[data-report-link]').first().click();
     await sp.waitForSelector('#report-questions article', { timeout: 15000 });
     check(sp.url().endsWith(`report.html?result=${RESULT_ID}&view=student`), 'Student history: View report opens the report');
+    await ctx.close();
+  }
+
+  {
+    // Phone width: the student header and the report fit without sideways scrolling.
+    const { ctx, page: sp } = await studentContext({ width: 390 });
+    await sp.goto(`${base}/report.html?result=${RESULT_ID}&view=student`);
+    await sp.waitForSelector('#report-questions article', { timeout: 15000 });
+    const wide = await sp.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth));
+    check(wide <= 390 && await sp.locator('#student-logout-btn').isVisible(), `Phone 390: page is ${wide}px wide, Logout visible`);
     await ctx.close();
   }
 

@@ -848,17 +848,17 @@ window.renderHeader = function(user) {
     // Student is authenticated
     authSectionHtml = `
       <div class="flex items-center gap-2 sm:gap-3">
-        <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-blue-800 border border-blue-100 text-xs font-semibold max-w-[200px] truncate" title="Admission: ${escapeHtml(student.admission_number)}">
+        <span class="hidden sm:inline"><span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 text-blue-800 border border-blue-100 text-xs font-semibold max-w-[200px] truncate" title="Admission: ${escapeHtml(student.admission_number)}">
           <i data-lucide="graduation-cap" class="w-4 h-4 text-blue-600 shrink-0"></i>
           <span class="truncate">${escapeHtml(student.name)}</span>
           <span class="text-blue-500 font-mono text-[11px]">(${escapeHtml(student.admission_number)})</span>
-        </span>
+        </span></span>
         <a
           href="index.html"
           class="inline-flex items-center gap-1 px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 transition-all duration-200"
         >
           <i data-lucide="play" class="w-3.5 h-3.5 text-blue-600"></i>
-          Lobby
+          <span class="hidden sm:inline">Lobby</span>
         </a>
         <a href="student-history.html" class="px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50">
           Submissions
