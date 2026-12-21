@@ -617,7 +617,8 @@ window.ensureTeacherProfile = async function(user) {
 // ==========================================
 // Student sign-in through the one TechNikh student SSO
 // ==========================================
-// Students sign in with school PIN + admission number + phone at the SSO server (window.LEVELUP_SSO_URL).
+// Students sign in at the SSO server (window.LEVELUP_SSO_URL) with their school PIN and admission number, plus
+// either class PIN + phone or their own password. Schools without class PINs need only the phone.
 // The SSO keeps the session in an HttpOnly cookie shared by Slide Studio, HTML Studio and LevelUp, so a
 // student already signed in there is signed in here. The browser stores no phone and no student record:
 // the profile below lives in memory and is fetched again on every load and window focus.
@@ -626,6 +627,7 @@ const LEVELUP_AUTH_SCRIPT = document.currentScript ? document.currentScript.src 
 const LEVELUP_PIN_KEY = 'levelup-school-pin';
 let levelupSsoPromise = null;
 let levelupStudent = null;
+let levelupSession = null; // {passwords, mustSetPassword, ...}: set only by schools with class PINs and passwords
 
 // Old builds kept the student record (with phone) in browser storage. Remove it.
 try {
@@ -685,7 +687,7 @@ window.restoreStudentSession = async function() {
   const before = levelupStudent ? levelupStudent.admission_number : null;
   try {
     const sso = await levelupSso();
-    await sso.restore();
+    levelupSession = await sso.restore();
     levelupStudent = toStudentProfile(await sso.action('profile'));
   } catch (err) {
     if (err.status === 401 || err.status === 403 || err.code === 'SIGN_IN_REQUIRED') levelupStudent = null;
@@ -710,20 +712,56 @@ window.getRememberedSchoolPin = function() {
   try { return localStorage.getItem(LEVELUP_PIN_KEY) || ''; } catch (e) { return ''; }
 };
 
-// pin: the school PIN; the SSO uses it to find the school. Returns the student or throws with a message.
-window.studentSignIn = async function(pin, admissionNumber, phoneNumber) {
-  const cleanPin = String(pin || '').trim();
-  const cleanAdm = String(admissionNumber || '').trim();
-  const cleanPhone = String(phoneNumber || '').trim();
-  if (!cleanPin) throw new Error('Enter your school PIN.');
-  if (!cleanAdm) throw new Error('Enter your admission number.');
-  if (!cleanPhone) throw new Error('Enter your registered phone number.');
-  const sso = await levelupSso();
-  await sso.login(cleanAdm, cleanPhone, cleanPin);
-  try { localStorage.setItem(LEVELUP_PIN_KEY, cleanPin); } catch (e) {}
-  levelupStudent = toStudentProfile(await sso.action('profile'));
+async function finishStudentSignIn(session, pin) {
+  levelupSession = session;
+  try { localStorage.setItem(LEVELUP_PIN_KEY, pin); } catch (e) {}
+  levelupStudent = toStudentProfile(await (await levelupSso()).action('profile'));
   window.dispatchEvent(new CustomEvent('levelup-student-change'));
   return levelupStudent;
+}
+
+// Opens the shared "Set or change my password" dialog. onSignedIn gets the student; saving also signs in.
+window.openStudentPassword = async function({ pin = '', admission = '', onSignedIn = () => {} } = {}) {
+  const [sso, module] = await Promise.all([levelupSso(), import(new URL('studentPassword.js', LEVELUP_AUTH_SCRIPT).href)]);
+  module.openPasswordDialog({
+    sso, pin: pin || window.getRememberedSchoolPin(), admission,
+    onSignedIn: async (session, schoolPin) => onSignedIn(await finishStudentSignIn(session, schoolPin)),
+  });
+};
+
+// Method switch, values and password link for the two student sign-in forms (login.html and index.html).
+window.studentSignInForm = function({ section, methodName, pin, admission, phone, classPin, password, setPasswordButton, onSignedIn }) {
+  const radios = [...section.querySelectorAll(`input[name="${methodName}"]`)];
+  const method = () => radios.find((radio) => radio.checked)?.value || 'class_pin';
+  const show = () => {
+    section.querySelectorAll('.student-class-pin-field').forEach((el) => el.classList.toggle('hidden', method() === 'password'));
+    section.querySelectorAll('.student-password-field').forEach((el) => el.classList.toggle('hidden', method() !== 'password'));
+  };
+  radios.forEach((radio) => radio.addEventListener('change', show));
+  show();
+  setPasswordButton.addEventListener('click', () => {
+    window.openStudentPassword({ pin: pin.value.trim(), admission: admission.value.trim(), onSignedIn })
+      .catch((err) => window.showToast(err.message || 'Could not open the password form.', 'error'));
+  });
+  return {
+    values: () => ({ method: method(), pin: pin.value, admission: admission.value, phone: phone.value, classPin: classPin.value, password: password.value }),
+    clearSecrets: () => { phone.value = ''; classPin.value = ''; password.value = ''; },
+  };
+};
+
+// pin: the school PIN; the SSO uses it to find the school. Returns the student or throws with a message.
+window.studentSignIn = async function({ method = 'class_pin', pin, admission, phone, classPin, password }) {
+  const cleanPin = String(pin || '').trim();
+  const cleanAdm = String(admission || '').trim();
+  const cleanPhone = String(phone || '').trim();
+  if (!cleanPin) throw new Error('Enter your school PIN.');
+  if (!cleanAdm) throw new Error('Enter your admission number.');
+  if (method === 'password' && !password) throw new Error('Enter your password.');
+  if (method !== 'password' && !cleanPhone) throw new Error('Enter your registered phone number.');
+  const sso = await levelupSso();
+  return finishStudentSignIn(method === 'password'
+    ? await sso.loginWithPassword({ admission: cleanAdm, password, pin: cleanPin })
+    : await sso.loginWithClassPin({ admission: cleanAdm, phone: cleanPhone, classPin: String(classPin || '').trim(), pin: cleanPin }), cleanPin);
 };
 
 // Signs out of the SSO: Slide Studio, HTML Studio and LevelUp all see the student signed out.
@@ -732,10 +770,37 @@ window.studentSignOut = async function() {
     const sso = await levelupSso();
     await sso.logout();
   } finally {
+    levelupSession = null;
     levelupStudent = null;
     window.dispatchEvent(new CustomEvent('levelup-student-change'));
   }
 };
+// "My sign-ins" on student-history.html. Hidden for schools that do not use class PINs and passwords.
+window.renderStudentSignIns = async function() {
+  const section = document.getElementById('student-sign-ins');
+  if (!section) return;
+  const student = await window.whenStudentReady();
+  section.hidden = !(student && levelupSession && levelupSession.passwords);
+  if (section.hidden) return;
+  document.getElementById('student-password-state').textContent = levelupSession.mustSetPassword
+    ? 'You have no password yet. Set one to sign in without a class PIN.' : 'You can sign in with your own password.';
+  document.getElementById('student-change-password').onclick = () => window.openStudentPassword({ admission: student.admission_number })
+    .catch((err) => window.showToast(err.message || 'Could not open the password form.', 'error'));
+  const list = document.getElementById('student-sign-in-list');
+  try {
+    const rows = await (await levelupSso()).history();
+    list.replaceChildren(...rows.map((row) => {
+      const item = document.createElement('li');
+      item.className = 'py-2 text-sm text-slate-700';
+      item.textContent = [new Date(row.at).toLocaleString(), row.event === 'password_change' ? 'Password changed' : 'Signed in',
+        row.method === 'password' ? 'with your password' : 'with a class PIN', [row.class, row.section].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+      return item;
+    }));
+  } catch (err) { list.textContent = err.message || 'Your sign-ins could not be loaded.'; }
+};
+document.addEventListener('DOMContentLoaded', window.renderStudentSignIns);
+window.addEventListener('levelup-student-change', window.renderStudentSignIns);
+
 // Kept for older callers.
 window.clearStudentSession = function() { return window.studentSignOut(); };
 
