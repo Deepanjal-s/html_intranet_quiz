@@ -135,7 +135,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       items,
       counts,
       subjects,
-      topics: R.topicRows(items, points),
+      chapters: R.chapterRows(items, points),
+      reviseTopics: R.reviseFirstTopics(items, points),
       summary: R.overall(result, counts),
       meta: {
         studentName: result.student_name || 'Student',
@@ -317,9 +318,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function renderMeaning() {
-    const { summary, subjects, counts } = report;
+    const { summary, reviseTopics, counts } = report;
     const plain = R.meaning(summary.marksPercent);
-    const first = R.reviseFirst(subjects);
+    // Weakest topics first; a question without a topic counts under its subject.
+    const first = reviseTopics;
     const toRevise = counts.wrong + counts.skipped;
     return `
       <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
@@ -333,9 +335,12 @@ document.addEventListener('DOMContentLoaded', async () => {
           ${first.length ? `
             <ul class="space-y-1.5" id="report-revise-first">
               ${first.map((s) => `
-                <li class="flex items-center justify-between gap-3 text-sm">
-                  <span class="text-slate-700 font-medium">${escapeHtml(s.subject)}</span>
-                  <span class="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-0.5">${s.toRevise}</span>
+                <li class="flex items-center justify-between gap-3 text-sm" data-revise="${s.isTopic ? 'topic' : 'subject'}">
+                  <span class="min-w-0">
+                    <span class="text-slate-700 font-medium break-words">${escapeHtml(s.name)}</span>
+                    ${s.isTopic ? `<span class="block text-xs text-slate-500 break-words">${[s.subject, s.chapter].filter(Boolean).map(escapeHtml).join(' · ')}</span>` : ''}
+                  </span>
+                  <span class="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-0.5 shrink-0">${s.toRevise}</span>
                 </li>`).join('')}
             </ul>
             <a href="#questions-to-revise" class="no-print inline-flex items-center gap-1.5 mt-3 text-xs font-semibold text-blue-600 hover:text-blue-800">
@@ -387,21 +392,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
   }
 
-  // Shown only when questions have chapter or topic tags (questions saved today have only a subject).
-  function renderTopics() {
-    const { topics } = report;
-    if (!topics.length) return '';
+  // Shown only when questions have a chapter tag (questions saved before the four tags have only a subject).
+  // One row per chapter; the chapter's topics are the small second line.
+  function renderChapters() {
+    const { chapters } = report;
+    if (!chapters.length) return '';
     return `
       <div class="report-card bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden mb-5">
         <div class="px-6 py-4 border-b border-slate-100">
-          <h2 class="text-sm font-bold text-slate-900">Topic Priority</h2>
-          <p class="text-xs text-slate-500">Same marking as above. Lowest first.</p>
+          <h2 class="text-sm font-bold text-slate-900">Chapter Priority</h2>
+          <p class="text-xs text-slate-500">Same marking as above. Lowest first. Topics in each chapter are listed under it.</p>
         </div>
         <div class="overflow-x-auto">
-          <table class="min-w-full text-sm" id="report-topics">
+          <table class="min-w-full text-sm" id="report-chapters">
             <thead>
               <tr class="bg-slate-50 border-b border-slate-100">
-                <th class="px-6 py-3 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Topic</th>
+                <th class="px-6 py-3 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Chapter</th>
                 <th class="px-4 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Correct</th>
                 <th class="px-4 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Wrong</th>
                 <th class="px-4 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Skipped</th>
@@ -409,16 +415,16 @@ document.addEventListener('DOMContentLoaded', async () => {
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${topics.map((t) => `
+              ${chapters.map((c) => `
                 <tr>
-                  <td class="px-6 py-3">
-                    <span class="font-semibold text-slate-800">${escapeHtml(t.name)}</span>
-                    <span class="block text-xs text-slate-500">${[t.subject, t.chapter].filter(Boolean).map(escapeHtml).join(' · ')}</span>
+                  <td class="px-6 py-3 report-chapter-cell">
+                    <span class="font-semibold text-slate-800">${escapeHtml(c.name)}</span>
+                    <span class="block text-xs text-slate-500" data-chapter-topics>${[c.subject, c.topics.join(', ')].filter(Boolean).map(escapeHtml).join(' · ')}</span>
                   </td>
-                  <td class="px-4 py-3 report-num text-emerald-700 font-semibold">${t.correct}</td>
-                  <td class="px-4 py-3 report-num text-rose-700 font-semibold">${t.wrong}</td>
-                  <td class="px-4 py-3 report-num text-amber-700 font-semibold">${t.skipped}</td>
-                  <td class="px-6 py-3 report-num font-bold text-slate-900">${formatPercent(t.percent)}</td>
+                  <td class="px-4 py-3 report-num text-emerald-700 font-semibold">${c.correct}</td>
+                  <td class="px-4 py-3 report-num text-rose-700 font-semibold">${c.wrong}</td>
+                  <td class="px-4 py-3 report-num text-amber-700 font-semibold">${c.skipped}</td>
+                  <td class="px-6 py-3 report-num font-bold text-slate-900">${formatPercent(c.percent)}</td>
                 </tr>`).join('')}
             </tbody>
           </table>
@@ -553,7 +559,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
         ${renderMeaning()}
         ${renderSubjects()}
-        ${renderTopics()}
+        ${renderChapters()}
         ${renderQuestionsSection()}
       </div>
     `;

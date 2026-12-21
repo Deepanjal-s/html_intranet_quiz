@@ -193,7 +193,8 @@
                 </button>
               </div>
               <div>type, question, option1, option2, option3, option4, correct_option, subject</div>
-              <div class="text-[9px] text-slate-400 mt-2">Note: type can be MCQ, FIB, Short Answer, CODE, CSS, JavaScript, or Java. Option columns A-D can be blank for non-MCQ questions.</div>
+              <div class="mt-1">Optional: chapter, topic, subtopic <span class="text-slate-400">(after subject, e.g. Mathematics, Rational Numbers, Properties of rational numbers, Closure)</span></div>
+              <div class="text-[9px] text-slate-400 mt-2">Note: type can be MCQ, FIB, Short Answer, CODE, CSS, JavaScript, or Java. Option columns A-D can be blank for non-MCQ questions. Old CSVs without chapter, topic and subtopic still import.</div>
             </div>
 
             <!-- Mode Toggle Switch -->
@@ -317,6 +318,7 @@
   <script src="public/vendor/papaparse.min.js"></script>
   <script src="config.js"></script>
   <script src="js/auth.js?v=student-report-1"></script>
-  <script src="js/questions.js?v=choice-block-1"></script>
+  <script src="js/question-import.js?v=four-tags-1"></script>
+  <script src="js/questions.js?v=four-tags-1"></script>
 </body>
 </html>
