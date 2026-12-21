@@ -541,7 +541,7 @@ window.checkAuth = async function(requiredRole = 'teacher') {
   const isTeacherPage = path.includes('dashboard') || 
                         path.includes('questions') || 
                         path.includes('create') || 
-                        path.includes('reports');
+                        path.includes('report'); // reports.html and report.html
 
   // Ensure supabase client is ready before checking auth
   if (typeof window.ensureSupabaseClient === 'function') {

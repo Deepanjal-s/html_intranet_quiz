@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Student Test Report - Quiz Platform</title>
+  <!-- Local CSS -->
+  <link rel="stylesheet" href="css/tailwind.css">
+  <!-- Custom CSS -->
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .report-switch { position: relative; display: inline-block; width: 2.5rem; height: 1.4rem; flex-shrink: 0; }
+    .report-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+    .report-switch span { position: absolute; inset: 0; border-radius: 9999px; background: #cbd5e1; transition: background .15s; cursor: pointer; }
+    .report-switch span::before { content: ""; position: absolute; left: .2rem; top: .2rem; width: 1rem; height: 1rem; border-radius: 9999px; background: #fff; transition: transform .15s; }
+    .report-switch input:checked + span { background: #2563eb; }
+    .report-switch input:checked + span::before { transform: translateX(1.1rem); }
+    .report-switch input:focus-visible + span { outline: 2px solid #2563eb; outline-offset: 2px; }
+    .report-num { text-align: right; }
+    .report-option-letter { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: .5rem; font-size: .75rem; font-weight: 800; flex-shrink: 0; }
+
+    @media print {
+      @page { margin: 12mm; }
+      body { background: #fff !important; }
+      #header-container, .no-print { display: none !important; }
+      main { max-width: none !important; padding: 0 !important; }
+      .animate-fade-in, .animate-slide-up { animation: none !important; }
+      .report-card { box-shadow: none !important; border-color: #cbd5e1 !important; break-inside: avoid; page-break-inside: avoid; }
+      .report-question { break-inside: avoid; page-break-inside: avoid; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-50 flex flex-col">
+
+  <!-- Header -->
+  <div id="header-container"></div>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 animate-fade-in">
+    <div class="mb-6 no-print">
+      <a
+        href="reports.html"
+        class="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-blue-600 transition-colors"
+      >
+        <i data-lucide="arrow-left" class="w-4 h-4"></i>
+        Back to Reports
+      </a>
+    </div>
+
+    <div id="report-container">
+      <div class="py-24 flex justify-center items-center">
+        <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Local vendor JS -->
+  <script src="public/vendor/supabase.js"></script>
+  <script src="public/vendor/lucide.min.js"></script>
+  <script src="config.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/report-core.js"></script>
+  <script src="js/report.js"></script>
+</body>
+</html>
