@@ -128,19 +128,26 @@ function check(condition, message) {
   check(await page.locator('#report-student').innerText() === 'Asha Verma', 'Header shows the student name');
   const details = await page.locator('#report-details').innerText();
   check(details.includes('Class 8 - A (2026-27)') && details.includes('Class 8 Practice Test (mock)') && details.includes('19 Dec 2026'), `Header shows class-section, quiz and date (${details})`);
-  check(await page.locator('#report-percent').innerText() === '50%', 'Overall 50% matches the Reports row');
-  check(await page.locator('#report-correct').innerText() === '7/12 correct', '7/12 correct');
-  check((await page.locator('#report-marks').innerText()).includes('18 / 36'), 'Marks 18 / 36');
+  const headline = await page.locator('#report-headline').innerText();
+  check(headline === '7/12 correct, 58%', `Big headline is correct answers: ${headline}`);
+  check(await page.locator('#report-percent').innerText() === '58%', 'Headline % is 7/12 = 58%');
+  const headSize = await page.locator('#report-headline').evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+  const marksSize = await page.locator('#report-marks').evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+  check(marksSize < headSize, `Marks line is smaller than the headline (${marksSize}px < ${headSize}px)`);
+  const marks = await page.locator('#report-marks').innerText();
+  check(marks.includes('Marks: 18 / 36') && marks.includes('Marks %: 50%'), `Marks 18 / 36 and marks % 50% (same as Reports row), labelled (${marks})`);
   check((await page.locator('#report-rule').innerText()).includes('+3 correct, −1 wrong, 0 skipped'), 'Marking rule +3 / −1 / 0');
 
   // Tiles
   const tile = (name) => page.locator(`[data-tile="${name}"] [data-tile-value]`).innerText();
   check(await tile('correct') === '7' && await tile('wrong') === '3' && await tile('skipped') === '2', 'Tiles: 7 correct, 3 wrong, 2 skipped');
-  check(await page.locator('#report-meaning-title').innerText() === 'Needs regular revision', 'Simple meaning for 50%');
+  check(await page.locator('#report-meaning-title').innerText() === 'Needs regular revision', 'Simple meaning for 50% marks');
 
   // Subject order: lowest marks % first (Biology and Maths tie at 22.2%, then by name)
   const subjects = await page.locator('#report-subjects tbody tr td:first-child').allInnerTexts();
   check(JSON.stringify(subjects) === JSON.stringify(['Class 8 Biology', 'Class 8 Maths', 'Class 8 Physics', 'Class 8 Chemistry']), `Subject order ${subjects.join(' < ')}`);
+  check(await page.locator('#report-subjects-pct-head').innerText() === 'MARKS %', 'Subject column is labelled Marks %');
+  check((await page.locator('#report-subjects-note').innerText()).includes('+3 correct, −1 wrong, 0 skipped'), 'Subject note states the marking used');
   const firstPct = await page.locator('#report-subjects tbody tr').first().locator('td').last().innerText();
   check(firstPct === '22.2%', `Lowest subject 22.2% (${firstPct})`);
   const revise = await page.locator('#report-revise-first li').allInnerTexts();

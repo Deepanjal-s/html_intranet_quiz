@@ -128,12 +128,15 @@
       .sort((a, b) => a.percent - b.percent || b.toRevise - a.toRevise || a.subject.localeCompare(b.subject));
   }
 
+  // Headline: correct answers out of the questions marked (like "46/60 correct, 77%").
+  // Marks (with the quiz's points) are kept as a second, smaller number.
   function overall(result, counts) {
     const score = Number(result?.score) || 0;
     const max = Number(result?.max_score ?? result?.total_questions) || 0;
+    const correctPercent = counts.total > 0 ? Math.round((counts.correct / counts.total) * 100) : 0;
     // Same rounding as the Reports row.
-    const percent = max > 0 ? Math.round((score / max) * 100) : 0;
-    return { score, max, percent, correct: counts.correct, total: counts.total };
+    const marksPercent = max > 0 ? Math.round((score / max) * 100) : 0;
+    return { score, max, correct: counts.correct, total: counts.total, correctPercent, marksPercent };
   }
 
   function meaning(percent) {

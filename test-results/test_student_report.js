@@ -37,12 +37,16 @@ assert.strictEqual(items[1].status, 'correct');
 assert.strictEqual(R.answerLabel(items[1].correctAnswer, items[1].options), 'A. 2; B. 4');
 console.log('PASS [1/6]: OMR items in printed order, multi-answer keys kept.');
 
-// 2. Tiles and the overall percentage match the Reports row (score / max_score, rounded)
+// 2. Tiles; headline is correct/total (2/5 = 40%), marks % matches the Reports row (score / max_score, rounded)
 const counts = R.countStatuses(items);
 assert.deepStrictEqual([counts.correct, counts.wrong, counts.skipped, counts.total], [2, 2, 1, 5]);
 const overall = R.overall(omrResult, counts);
-assert.deepStrictEqual([overall.score, overall.max, overall.percent], [4, 15, 27]);
-console.log('PASS [2/6]: Correct/Wrong/Skipped counts and marks percentage.');
+assert.deepStrictEqual([overall.correct, overall.total, overall.correctPercent], [2, 5, 40]);
+assert.deepStrictEqual([overall.score, overall.max, overall.marksPercent], [4, 15, 27]);
+// Sir's example: 46/60 correct = 77%. Not-counted answers stay out of the total.
+assert.strictEqual(R.overall({ score: 0, max_score: 0 }, { correct: 46, total: 60 }).correctPercent, 77);
+assert.strictEqual(R.overall({}, { correct: 0, total: 0 }).correctPercent, 0);
+console.log('PASS [2/6]: Counts, correct-answer headline % and marks %.');
 
 // 3. Subjects use the +3/-1/0 marks and come lowest first
 const subjects = R.subjectRows(items, points);

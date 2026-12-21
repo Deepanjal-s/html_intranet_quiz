@@ -123,12 +123,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
   }
 
-  function renderHeaderCard() {
-    const { meta, summary, points, result } = report;
-    const details = [meta.classSection, meta.quizTitle, meta.date].filter(Boolean);
-    const rule = result.source === 'omr'
+  function markingRule() {
+    const { points, result } = report;
+    return result.source === 'omr'
       ? `${signed(points.correct)} correct, ${signed(points.wrong)} wrong, ${signed(points.skipped)} skipped`
       : '1 mark per correct answer';
+  }
+
+  function renderHeaderCard() {
+    const { meta, summary } = report;
+    const details = [meta.classSection, meta.quizTitle, meta.date].filter(Boolean);
+    const rule = markingRule();
     return `
       <div class="report-card bg-white border border-slate-200 rounded-2xl p-6 shadow-sm mb-5">
         <div class="flex flex-wrap items-start justify-between gap-6">
@@ -139,10 +144,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             <p class="text-sm text-slate-600 mt-2" id="report-details">${details.map(escapeHtml).join(' · ')}</p>
           </div>
           <div class="report-num">
-            <p class="text-4xl font-black text-slate-900" id="report-percent">${summary.percent}%</p>
-            <p class="text-sm font-semibold text-slate-600" id="report-correct">${summary.correct}/${summary.total} correct</p>
-            <p class="text-xs text-slate-500 mt-1" id="report-marks">Marks: <span class="font-bold text-slate-800">${summary.score} / ${summary.max}</span></p>
-            <p class="text-[11px] text-slate-400" id="report-rule">${escapeHtml(rule)}</p>
+            <p class="text-xs font-bold text-slate-500 uppercase tracking-wider">Correct answers</p>
+            <p class="text-4xl font-black text-slate-900" id="report-headline"><span id="report-correct">${summary.correct}/${summary.total} correct</span>, <span id="report-percent">${summary.correctPercent}%</span></p>
+            <div class="mt-2 pt-2 border-t border-slate-100" id="report-marks-box">
+              <p class="text-xs text-slate-500" id="report-marks">Marks: <span class="font-bold text-slate-800">${summary.score} / ${summary.max}</span> · Marks %: <span class="font-bold text-slate-800" id="report-marks-percent">${summary.marksPercent}%</span></p>
+              <p class="text-[11px] text-slate-400" id="report-rule">${escapeHtml(rule)}</p>
+            </div>
           </div>
         </div>
         <div class="flex flex-wrap gap-3 mt-4 no-print">
@@ -161,7 +168,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function renderMeaning() {
     const { summary, subjects, counts } = report;
-    const plain = R.meaning(summary.percent);
+    const plain = R.meaning(summary.marksPercent);
     const first = R.reviseFirst(subjects);
     const toRevise = counts.wrong + counts.skipped;
     return `
@@ -193,14 +200,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function renderSubjects() {
     const { subjects, summary } = report;
+    const rule = markingRule();
     return `
       <div class="report-card bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden mb-5">
         <div class="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="text-sm font-bold text-slate-900">Subject Priority</h2>
-            <p class="text-xs text-slate-500">Lowest scoring subjects are shown first.</p>
+            <p class="text-xs text-slate-500" id="report-subjects-note">Marks % uses the quiz's marking (${escapeHtml(rule)}). Lowest first.</p>
           </div>
-          <span class="text-xs font-semibold text-slate-500">${summary.correct}/${summary.total} correct · marks ${summary.score} / ${summary.max} (${summary.percent}%)</span>
+          <span class="text-xs font-semibold text-slate-500">${summary.correct}/${summary.total} correct (${summary.correctPercent}%) · marks ${summary.score} / ${summary.max} (${summary.marksPercent}%)</span>
         </div>
         <div class="overflow-x-auto">
           <table class="min-w-full text-sm" id="report-subjects">
@@ -210,7 +218,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 <th class="px-4 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Correct</th>
                 <th class="px-4 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Wrong</th>
                 <th class="px-4 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Skipped</th>
-                <th class="px-6 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider">Marks %</th>
+                <th class="px-6 py-3 report-num text-xs font-bold text-slate-500 uppercase tracking-wider" id="report-subjects-pct-head">Marks %</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
