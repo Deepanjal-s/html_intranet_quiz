@@ -560,6 +560,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             >
               View
             </button>
+            <a
+              href="report.html?result=${encodeURIComponent(result.id)}"
+              class="btn-student-report inline-flex items-center justify-center px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded transition"
+              title="Open this student's report"
+            >
+              Report
+            </a>
           </td>
           <td class="px-6 py-4">
             <span class="font-bold text-slate-900">${result.score}</span>
@@ -821,6 +828,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             >
               View
             </button>
+            <a
+              href="report.html?result=${encodeURIComponent(result.id)}"
+              class="btn-student-report inline-flex items-center justify-center px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded transition"
+              title="Open this student's report"
+            >
+              Report
+            </a>
           </td>
           <td class="px-4 py-3">
             <span class="font-bold text-slate-900">${result.score}</span>
