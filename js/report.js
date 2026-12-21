@@ -4,24 +4,35 @@
 // Student mode (?view=student, or no teacher session): the signed-in student's own result only, through the
 // SSO action 'result_report'. The server checks school and student; this page never uses window.supabaseClient then.
 // report.html?demo=1 shows a sample report from js/report-demo-data.js: nobody signed in, no network calls.
+// Parent mode: report.html?pin=<school PIN>#share=<token> (js/report-share.js). Read-only, no sign-in, no Supabase:
+// the SSO returns the one shared result. ?result= and ?view= are ignored then. A share link wins over ?demo=1.
 document.addEventListener('DOMContentLoaded', async () => {
   const R = window.QuizReport;
   const container = document.getElementById('report-container');
   const params = new URLSearchParams(location.search);
-  const resultId = params.get('result');
-  const wantsStudent = params.get('view') === 'student';
+  const shared = window.LevelUpShare ? window.LevelUpShare.fromLocation() : null;
+  const isParent = Boolean(shared);
+  const resultId = isParent ? null : params.get('result');
+  const wantsStudent = !isParent && params.get('view') === 'student';
+  const answerWord = isParent ? "Student's answer" : 'Your answer';
+  // Opening another parent link in the same tab changes only the #fragment, which does not reload the page.
+  // Reload so the new token is read (auth.js decides parent mode once, at load).
+  window.addEventListener('hashchange', (e) => {
+    if (/[#&]share=/.test(e.newURL) || /[#&]share=/.test(e.oldURL)) window.location.reload();
+  });
   let report = null;
   let onlyToRevise = true;
   let mode = null;
   let user = null;
-  const demo = window.LEVELUP_REPORT_DEMO === true;
+  const demo = !isParent && window.LEVELUP_REPORT_DEMO === true;
 
   function studentLoginUrl() {
     const back = `report.html?${new URLSearchParams({ ...(resultId ? { result: resultId } : {}), view: 'student' })}`;
     return `login.html?role=student&redirect=${encodeURIComponent(back)}`;
   }
 
-  if (!demo && !wantsStudent) {
+  if (isParent) mode = 'parent';
+  if (!demo && !mode && !wantsStudent) {
     user = await window.checkAuth();
     if (user) {
       try {
@@ -45,7 +56,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
   const isStudent = mode === 'student';
-  window.renderHeader(isStudent ? null : user);
+  const isTeacher = mode === 'teacher';
+  if (isParent) renderParentHeader();
+  else window.renderHeader(isStudent ? null : user);
   if (isStudent) {
     const back = document.getElementById('report-back-link');
     if (back) {
@@ -55,6 +68,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('levelup-student-change', () => {
       if (!window.getStudentSession()) window.location.replace(studentLoginUrl());
     });
+  }
+
+  // Parent mode: no back link, sign-in, navigation or DB Config; just the app name.
+  function renderParentHeader() {
+    const back = document.getElementById('report-back-link');
+    if (back && back.parentElement) back.parentElement.remove();
+    const header = document.getElementById('header-container');
+    if (header) {
+      header.innerHTML = `
+        <header class="bg-white border-b border-slate-200">
+          <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center gap-2">
+            <span class="p-1.5 bg-blue-50 rounded-xl text-blue-600"><i data-lucide="book-open" class="w-5 h-5"></i></span>
+            <span class="text-lg font-bold text-blue-600 tracking-tight">Quiz Platform</span>
+          </div>
+        </header>`;
+    }
   }
 
   function escapeHtml(str) {
@@ -90,7 +119,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Same input for report-core.js in both modes, so the page looks the same.
-  function buildReport({ result, quizTitle, questions, responses, layout, sections }) {
+  function buildReport({ result, quizTitle, questions, responses, layout, sections, expiresAt }) {
     const bankById = new Map();
     (questions || []).forEach((q) => { if (q && q.id != null) bankById.set(String(q.id), q); });
     const classSection = (sections || [])
@@ -115,6 +144,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         classSection,
         quizTitle: quizTitle || 'Quiz',
         date: formatDate(result.completed_at),
+        expiresAt: expiresAt || null,
       },
     };
   }
@@ -204,6 +234,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     return { ...built, demo: true };
   }
 
+  // Parent mode: the SSO returns one shared result (no admission number) or "Link not valid".
+  async function loadSharedReport() {
+    const data = await window.LevelUpShare.readShared(shared);
+    return buildReport({
+      result: data.result || {},
+      quizTitle: data.title,
+      questions: data.questions,
+      responses: data.responses,
+      layout: data.layout,
+      sections: data.sections,
+      expiresAt: data.expires_at,
+    });
+  }
+
   function renderTile(label, value, colors, icon) {
     return `
       <div class="report-card bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center gap-4" data-tile="${label.toLowerCase()}">
@@ -240,6 +284,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight mt-1" id="report-student">${escapeHtml(meta.studentName)}</h1>
             ${meta.admissionNumber ? `<p class="text-xs font-mono text-slate-500 mt-0.5">Admission No: ${escapeHtml(meta.admissionNumber)}</p>` : ''}
             <p class="text-sm text-slate-600 mt-2" id="report-details">${details.map(escapeHtml).join(' · ')}</p>
+            ${isParent ? `<p class="text-xs font-semibold text-emerald-700 mt-2" id="report-shared-note">Shared by the school, valid till ${escapeHtml(formatDate(meta.expiresAt))}</p>` : ''}
           </div>
           <div class="report-num">
             <p class="text-xs font-bold text-slate-500 uppercase tracking-wider">Correct answers</p>
@@ -255,10 +300,18 @@ document.addEventListener('DOMContentLoaded', async () => {
             <i data-lucide="printer" class="w-4 h-4"></i>
             Print
           </button>
-          ${isStudent ? '' : `<button type="button" id="btnDownloadCsv" class="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs shadow-sm transition cursor-pointer">
+          ${isTeacher || report.demo ? `<button type="button" id="btnDownloadCsv" class="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold text-xs shadow-sm transition cursor-pointer">
             <i data-lucide="download" class="w-4 h-4"></i>
             Download CSV
-          </button>`}
+          </button>
+          <button type="button" class="btn-parent-share inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold text-xs shadow-sm transition cursor-pointer" data-result-id="${escapeHtml(report.result.id)}" data-student="${escapeHtml(meta.studentName)}" data-quiz="${escapeHtml(meta.quizTitle)}">
+            <i data-lucide="share-2" class="w-4 h-4"></i>
+            Share with parent
+          </button>
+          <button type="button" class="btn-parent-unshare inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl font-semibold text-xs shadow-sm transition cursor-pointer" data-result-id="${escapeHtml(report.result.id)}" data-student="${escapeHtml(meta.studentName)}">
+            <i data-lucide="link-2-off" class="w-4 h-4"></i>
+            Stop sharing
+          </button>` : ''}
         </div>
       </div>
     `;
@@ -403,11 +456,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (isKey) {
       rowClass = 'border-emerald-200 bg-emerald-50';
       letterClass = 'bg-emerald-600 text-white';
-      note = isMine ? 'Your answer, correct' : 'Correct answer';
+      note = isMine ? `${answerWord}, correct` : 'Correct answer';
     } else if (isMine) {
       rowClass = 'border-rose-200 bg-rose-50';
       letterClass = 'bg-rose-600 text-white';
-      note = 'Your answer';
+      note = answerWord;
     }
     return `
       <li class="flex items-start gap-2.5 border rounded-xl px-3 py-2 ${rowClass}">
@@ -435,7 +488,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         <div class="text-sm text-slate-800 mb-3">${formatText(item.text)}</div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
           <div class="rounded-xl border px-3 py-2 ${ANSWER_BOX[item.status]}">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Your answer</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">${answerWord}</span>
             <span class="text-sm font-semibold text-slate-800" data-your-answer>${formatText(mine)}</span>
           </div>
           <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2">
@@ -518,6 +571,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       onlyToRevise = e.target.checked;
       renderQuestionList();
     });
+  }
+
+  if (isParent) {
+    try {
+      report = await loadSharedReport();
+      if (report.items.length === 0) showMessage('No answers saved', 'This report has no saved answers.');
+      else render();
+    } catch (err) {
+      report = null;
+      const retry = err.code === 'TOO_MANY' || err.code === 'OFFLINE';
+      showMessage(retry ? 'Please try again' : window.LevelUpShare.NOT_VALID, retry ? err.message : 'Ask the school for a new link.');
+    }
+    return;
   }
 
   if (demo) {
