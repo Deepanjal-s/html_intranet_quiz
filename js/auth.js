@@ -197,6 +197,26 @@ window.ensureSupabaseClient = async function() {
   return window.initSupabaseFromStorage();
 };
 
+// The PIN record's "sso" setting: only false, or {"levelup": false}, turns the shared sign-in off (js/studentSso.js reads
+// the same setting for students). Parent report links are served by the shared sign-in server, so they need it on.
+function levelupSsoOff(config) {
+  const setting = config && config.sso;
+  return setting === false || Boolean(setting && typeof setting === 'object' && setting.levelup === false);
+}
+// For this device's saved school connection.
+window.parentLinksOff = () => localStorage.getItem('SUPABASE_CONFIG_SSO') === 'off';
+// For a PIN the teacher types only for a link. If the PIN service does not answer, the link is made as before.
+window.parentLinksOffForPin = async function(pin) {
+  try {
+    const response = await fetch(`${DEFAULT_NAMESERVER_URL.replace(/\/$/, '')}/api/config/get`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uuid: '', pin }), signal: AbortSignal.timeout(10000),
+    });
+    const data = await response.json();
+    return Boolean(data && data.success && levelupSsoOff(data.config));
+  } catch (e) { return false; }
+};
+
 // Supabase Config Fetch & Management Logic
 window.fetchSupabaseConfig = async function(pin) {
   const cleanPin = (pin || '').trim();
@@ -280,6 +300,8 @@ window.fetchSupabaseConfig = async function(pin) {
   localStorage.setItem('SUPABASE_ANON_KEY', anonKey);
   localStorage.setItem('SUPABASE_CONFIG_NAME', configName);
   localStorage.setItem('SUPABASE_CONFIG_PIN', cleanPin);
+  if (levelupSsoOff(result.config)) localStorage.setItem('SUPABASE_CONFIG_SSO', 'off');
+  else localStorage.removeItem('SUPABASE_CONFIG_SSO');
 
   // Update in-memory window variables & re-initialize client
   window.SUPABASE_URL = url;
@@ -301,6 +323,7 @@ window.resetSupabaseConfig = function() {
   localStorage.removeItem('SUPABASE_ANON_KEY');
   localStorage.removeItem('SUPABASE_CONFIG_NAME');
   localStorage.removeItem('SUPABASE_CONFIG_PIN');
+  localStorage.removeItem('SUPABASE_CONFIG_SSO');
   localStorage.removeItem('SUPABASE_CONFIG_UUID');
 
   if (window.DEFAULT_SUPABASE_URL && window.DEFAULT_SUPABASE_ANON_KEY) {
@@ -638,8 +661,9 @@ window.ensureTeacherProfile = async function(user) {
 // ==========================================
 // Students sign in at the SSO server (window.LEVELUP_SSO_URL) with their school PIN and admission number, plus
 // either class PIN + phone or their own password. Schools without class PINs need only the phone.
-// The SSO keeps the session in an HttpOnly cookie shared by Slide Studio, HTML Studio and LevelUp, so a
-// student already signed in there is signed in here. The browser stores no phone and no student record:
+// A school can turn the SSO off for LevelUp in its PIN record; js/studentSso.js then signs in directly to the school's
+// Supabase, for this browser tab only. Otherwise the SSO keeps the session in an HttpOnly cookie shared by Slide
+// Studio, HTML Studio and LevelUp, so a student already signed in there is signed in here. The browser stores no phone and no student record:
 // the profile below lives in memory and is fetched again on every load and window focus.
 // Every student read and write goes through window.levelupAction (student_sso_private.levelup_student_action).
 const LEVELUP_AUTH_SCRIPT = document.currentScript ? document.currentScript.src : location.href;

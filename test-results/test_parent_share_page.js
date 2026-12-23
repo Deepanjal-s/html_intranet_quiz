@@ -203,6 +203,17 @@ function check(condition, message) {
   check(rpcCalls.length === before + 1 && rpcCalls[before].body.p_result_id === RESULT_A, 'Report page shares its own result');
   await context.close();
 
+  // SSO turned off for LevelUp in the school's PIN record: no new parent links, but older ones can still be stopped
+  context = await newContext({ width: 1280, height: 900 }, { teacher: true });
+  await context.addInitScript(() => localStorage.setItem('SUPABASE_CONFIG_SSO', 'off'));
+  page = await context.newPage();
+  for (const [address, area] of [[`report.html?result=${RESULT_A}`, '#report-container'], ['reports.html', 'tbody']]) {
+    await page.goto(`${base}/${address}`);
+    await page.waitForSelector(`${area} .btn-parent-unshare`, { timeout: 15000 });
+    check(await page.locator('.btn-parent-share').count() === 0, `SSO off: no "Share with parent" on ${address.split('?')[0]}, "Stop sharing" stays`);
+  }
+  await context.close();
+
   // No saved PIN: the teacher is asked once, in a masked field
   context = await newContext({ width: 1280, height: 900 }, { teacher: true, savedPin: false });
   page = await context.newPage();

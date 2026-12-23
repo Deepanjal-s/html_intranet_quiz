@@ -116,11 +116,18 @@
     });
   }
 
+  // A school with SSO off for LevelUp has no parent links: the shared sign-in server is what opens them.
+  const linksOff = () => Boolean(window.parentLinksOff && window.parentLinksOff());
+  const LINKS_OFF = 'Parent links are not available: your school has turned off the shared sign-in for LevelUp.';
+
   async function share({ resultId, studentName, quizTitle }) {
     const db = window.supabaseClient;
     if (!db) throw new Error('Sign in as a teacher first.');
-    const pin = schoolPin() || await askPin();
+    if (linksOff()) throw new Error(LINKS_OFF);
+    const saved = schoolPin();
+    const pin = saved || await askPin();
     if (!pin) return null;
+    if (!saved && window.parentLinksOffForPin && await window.parentLinksOffForPin(pin)) throw new Error(LINKS_OFF);
     const { data, error } = await db.rpc('create_report_share', { p_result_id: resultId });
     if (error) throw new Error(error.message || 'Could not make a parent link.');
     const link = buildLink(pin, data.token);
@@ -180,14 +187,15 @@
   // The two small buttons on a Reports row, next to "Report".
   function rowButtons(result, quizTitle) {
     const data = `data-result-id="${escapeHtml(result.id)}" data-student="${escapeHtml(result.student_name || '')}"`;
-    return `
+    // "Stop sharing" stays, for links made before the school turned the shared sign-in off.
+    return `${linksOff() ? '' : `
             <button type="button" class="btn-parent-share inline-flex items-center justify-center px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold rounded transition cursor-pointer" ${data} data-quiz="${escapeHtml(quizTitle || '')}" title="Make a read-only link for this student's parent">
               Share with parent
-            </button>
+            </button>`}
             <button type="button" class="btn-parent-unshare inline-flex items-center justify-center px-2 py-1 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold rounded transition cursor-pointer" ${data} title="Stop every parent link for this report">
               Stop sharing
             </button>`;
   }
 
-  window.LevelUpShare = { fromLocation, buildLink, message, readShared, share, stop, rowButtons, formatDate, NOT_VALID };
+  window.LevelUpShare = { fromLocation, buildLink, message, readShared, share, stop, linksOff, rowButtons, formatDate, NOT_VALID };
 })();

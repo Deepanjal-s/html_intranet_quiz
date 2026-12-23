@@ -304,10 +304,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             <i data-lucide="download" class="w-4 h-4"></i>
             Download CSV
           </button>
-          <button type="button" class="btn-parent-share inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold text-xs shadow-sm transition cursor-pointer" data-result-id="${escapeHtml(report.result.id)}" data-student="${escapeHtml(meta.studentName)}" data-quiz="${escapeHtml(meta.quizTitle)}">
+          ${window.LevelUpShare && window.LevelUpShare.linksOff() ? '' : `<button type="button" class="btn-parent-share inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold text-xs shadow-sm transition cursor-pointer" data-result-id="${escapeHtml(report.result.id)}" data-student="${escapeHtml(meta.studentName)}" data-quiz="${escapeHtml(meta.quizTitle)}">
             <i data-lucide="share-2" class="w-4 h-4"></i>
             Share with parent
-          </button>
+          </button>`}
           <button type="button" class="btn-parent-unshare inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl font-semibold text-xs shadow-sm transition cursor-pointer" data-result-id="${escapeHtml(report.result.id)}" data-student="${escapeHtml(meta.studentName)}">
             <i data-lucide="link-2-off" class="w-4 h-4"></i>
             Stop sharing

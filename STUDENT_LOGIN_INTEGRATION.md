@@ -8,11 +8,21 @@ Teachers do **not** use this: they keep Supabase Auth and the DB Config PIN (see
 
 On `login.html` (Student tab) or in the lobby (`index.html`):
 
-1. **School PIN**: the PIN the school gives out. The SSO uses it to find the school (its Supabase project). The field is masked; the PIN is remembered on the device (`levelup-school-pin` in localStorage) to pre-fill next time.
+1. **School PIN**: the PIN the school gives out. The app looks it up in the PIN service once per device and keeps the answer (the school's public address) with no expiry. The field is masked; the PIN is remembered on the device (`levelup-school-pin` in localStorage) to pre-fill next time.
 2. **Admission number**.
 3. **Registered phone number**: checked by the SSO against the Ledger's `public.students` (`phone_e164`). It is never stored in the browser.
 
-The browser sends these to `POST {SSO}/api/auth/login` as `{admission, phone, pin}` (`js/studentSso.js`). The SSO sets an HttpOnly session cookie. The browser never sees a token, the student UUID or the phone again.
+With the SSO on (the default), the browser sends these to `POST {SSO}/api/auth/login` as `{admission, phone, pin, school}` (`js/studentSso.js`). The SSO sets an HttpOnly session cookie. The browser never sees a token, the student UUID or the phone again.
+
+## When a school turns the SSO off
+
+The PIN record's config JSON can hold `"sso": false` (off for every app) or `"sso": {"levelup": false}` (off for LevelUp). Missing means on.
+
+- The student uses the same form, but LevelUp signs in directly to the school's own Supabase with its public key. The database still checks the details, limits wrong tries and ends sessions.
+- The session belongs to this browser tab (`sessionStorage`). A new tab, or another app, needs its own sign-in.
+- Actions, results and history work the same way through `window.levelupAction`.
+- "Share with parent" is hidden, because parent links are opened by the SSO. "Stop sharing" stays for older links.
+- A changed setting reaches a device that already saved the PIN only when the school gives out a new PIN. Teachers connect again with it in DB Config.
 
 ## Session flow
 
