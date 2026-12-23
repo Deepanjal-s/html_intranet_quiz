@@ -37,7 +37,7 @@ Rule errors (wrong OTP, deadline passed, unknown code) come back as HTTP 400 `QU
 
 ## Configuration
 
-`config.js` sets one value for the SSO: `window.LEVELUP_SSO_URL` (`http://localhost:3001` on localhost, `https://sso.technikh.com` otherwise), and `window.LEVELUP_HTMLSTUDIO_ORIGIN` for the HTML question editor. The SSO must list LevelUp's origin in `ALLOWED_ORIGINS` (`https://levelup.technikh.com` is a default; add `http://localhost:5600` for local work) and have `LEVELUP_RPC=levelup_student_action`.
+`config.js` sets one value for the SSO: `window.LEVELUP_SSO_URL` (`http://localhost:3001` on localhost, `https://sso.dev.technikh.com` on `*.dev.technikh.com`, `https://sso.technikh.com` otherwise), and `window.LEVELUP_HTMLSTUDIO_ORIGIN` for the HTML question editor. The SSO must list LevelUp's origin in `ALLOWED_ORIGINS` (`https://levelup.technikh.com` is a default; add `http://localhost:5600` for local work) and have `LEVELUP_RPC=levelup_student_action`.
 
 ## Source locations
 
