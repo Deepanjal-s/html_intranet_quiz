@@ -15,10 +15,15 @@ window.SUPABASE_ANON_KEY = localStorage.getItem('SUPABASE_ANON_KEY') || window.D
 
 // Student sign-in server (one SSO for every school; the school PIN picks the school).
 // Local development: the SSO backend from expressjs_api_erp_supabase on port 3001.
+// The dev site (levelup.dev.technikh.com) uses the dev servers; every other address uses the live ones.
 window.LEVELUP_SSO_URL = ['localhost', '127.0.0.1'].includes(location.hostname)
   ? 'http://localhost:3001'
-  : 'https://sso.technikh.com';
+  : location.hostname.endsWith('.dev.technikh.com')
+    ? 'https://sso.dev.technikh.com'
+    : 'https://sso.technikh.com';
 // HTML Studio, which hosts the editor for HTML questions (quiz-embed.html). It only talks to LevelUp origins.
 window.LEVELUP_HTMLSTUDIO_ORIGIN = ['localhost', '127.0.0.1'].includes(location.hostname)
   ? 'http://localhost:5500'
-  : 'https://htmlstudio.technikh.com';
+  : location.hostname.endsWith('.dev.technikh.com')
+    ? 'https://htmlstudio.dev.technikh.com'
+    : 'https://htmlstudio.technikh.com';
