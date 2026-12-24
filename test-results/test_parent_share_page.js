@@ -127,11 +127,19 @@ function check(condition, message) {
 
   // Every request that leaves localhost is recorded; only the mocks answer.
   const outside = [];
+  // The PIN service: this school's record turns the shared sign-in on, unless a check below changes it.
+  const pinCalls = [];
+  let pinAnswer = { success: true, name: 'Mock School', config: { url: MOCK, anonKey: 'mock-anon-key', sso: true } };
   async function newContext(viewport, { teacher = false, savedPin = true } = {}) {
     const context = await browser.newContext({ viewport, deviceScaleFactor: viewport.width < 500 ? 2 : 1 });
     await context.route(`${MOCK}/**`, mockSupabase);
     await context.route(`${SSO}/**`, mockSso);
     await context.route(/^https?:\/\/(?!localhost)/, (route) => {
+      if (route.request().url().endsWith('/api/config/get')) {
+        if (route.request().method() !== 'OPTIONS') pinCalls.push(JSON.parse(route.request().postData()).pin);
+        const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+        return route.request().method() === 'OPTIONS' ? route.fulfill({ status: 204, headers: cors }) : respond(route, pinAnswer, 200, cors);
+      }
       outside.push(route.request().url());
       return route.request().url().startsWith(MOCK) ? route.fallback() : route.abort();
     });
@@ -203,7 +211,7 @@ function check(condition, message) {
   check(rpcCalls.length === before + 1 && rpcCalls[before].body.p_result_id === RESULT_A, 'Report page shares its own result');
   await context.close();
 
-  // SSO turned off for LevelUp in the school's PIN record: no new parent links, but older ones can still be stopped
+  // SSO off for LevelUp in the school's PIN record: no new parent links, but older ones can still be stopped
   context = await newContext({ width: 1280, height: 900 }, { teacher: true });
   await context.addInitScript(() => localStorage.setItem('SUPABASE_CONFIG_SSO', 'off'));
   page = await context.newPage();
@@ -212,6 +220,30 @@ function check(condition, message) {
     await page.waitForSelector(`${area} .btn-parent-unshare`, { timeout: 15000 });
     check(await page.locator('.btn-parent-share').count() === 0, `SSO off: no "Share with parent" on ${address.split('?')[0]}, "Stop sharing" stays`);
   }
+  await context.close();
+
+  // A connection saved by an older version has no recorded setting: it is looked up once, before a link is made
+  context = await newContext({ width: 1280, height: 900 }, { teacher: true });
+  page = await context.newPage();
+  await page.goto(`${base}/reports.html`);
+  await page.waitForSelector('tbody .btn-parent-share', { timeout: 15000 });
+  const tryShare = () => page.evaluate((id) => window.LevelUpShare.share({ resultId: id }).then((r) => (r ? 'made' : 'none'), (e) => e.message), RESULT_A);
+  const links = () => rpcCalls.filter((c) => c.name === 'create_report_share').length;
+  const answerOn = pinAnswer;
+  const madeBefore = links();
+  pinAnswer = { success: true, config: { url: MOCK, anonKey: 'mock-anon-key' } };
+  check(/does not use the shared sign-in/.test(await tryShare()) && links() === madeBefore, 'Old saved connection, no setting in the record: no link is made, with a reason');
+  await page.reload();
+  await page.waitForSelector('tbody .btn-parent-unshare', { timeout: 15000 });
+  check(await page.locator('.btn-parent-share').count() === 0, 'After that the button is hidden');
+  await page.evaluate(() => localStorage.removeItem('SUPABASE_CONFIG_SSO'));
+  pinAnswer = null;
+  check(/not answering/.test(await tryShare()) && links() === madeBefore, 'PIN service gives no answer: no link is made, try again later');
+  pinAnswer = { success: false };
+  check(/did not work/.test(await tryShare()) && links() === madeBefore, 'Rejected PIN: no link is made');
+  pinAnswer = answerOn;
+  const lookups = pinCalls.length;
+  check(await tryShare() === 'made' && await tryShare() === 'made' && pinCalls.length === lookups + 1, 'Record with the shared sign-in on: links are made, after one lookup');
   await context.close();
 
   // No saved PIN: the teacher is asked once, in a masked field

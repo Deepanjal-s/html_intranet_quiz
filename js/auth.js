@@ -197,24 +197,32 @@ window.ensureSupabaseClient = async function() {
   return window.initSupabaseFromStorage();
 };
 
-// The PIN record's "sso" setting: only false, or {"levelup": false}, turns the shared sign-in off (js/studentSso.js reads
+// The PIN record's "sso" setting: only true, or {"levelup": true}, turns the shared sign-in on (js/studentSso.js reads
 // the same setting for students). Parent report links are served by the shared sign-in server, so they need it on.
-function levelupSsoOff(config) {
+function levelupSsoOn(config) {
   const setting = config && config.sso;
-  return setting === false || Boolean(setting && typeof setting === 'object' && setting.levelup === false);
+  return setting === true || Boolean(setting && typeof setting === 'object' && setting.levelup === true);
 }
-// For this device's saved school connection.
+// For this device's saved school connection: 'on', 'off', or nothing when it was saved without reading the setting
+// (by an older version, or without the PIN service). Then parentLinksOffForPin looks it up before a link is made.
 window.parentLinksOff = () => localStorage.getItem('SUPABASE_CONFIG_SSO') === 'off';
-// For a PIN the teacher types only for a link. If the PIN service does not answer, the link is made as before.
 window.parentLinksOffForPin = async function(pin) {
+  const isSaved = localStorage.getItem('SUPABASE_CONFIG_PIN') === pin;
+  const known = isSaved && localStorage.getItem('SUPABASE_CONFIG_SSO');
+  if (known === 'on' || known === 'off') return known === 'off';
+  let data = null;
   try {
     const response = await fetch(`${DEFAULT_NAMESERVER_URL.replace(/\/$/, '')}/api/config/get`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uuid: '', pin }), signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({ uuid: '', pin }), signal: AbortSignal.timeout(60000),
     });
-    const data = await response.json();
-    return Boolean(data && data.success && levelupSsoOff(data.config));
-  } catch (e) { return false; }
+    if (response.status < 500 && response.status !== 429 && response.status !== 408) data = await response.json();
+  } catch (e) { /* no answer */ }
+  if (!data || typeof data !== 'object') throw new Error('The school PIN service is not answering, so the link was not made. Try again in a minute.');
+  if (!data.success || !data.config) throw new Error('That school PIN did not work. Check it and try again.');
+  const on = levelupSsoOn(data.config);
+  if (isSaved) localStorage.setItem('SUPABASE_CONFIG_SSO', on ? 'on' : 'off');
+  return !on;
 };
 
 // Supabase Config Fetch & Management Logic
@@ -229,6 +237,7 @@ window.fetchSupabaseConfig = async function(pin) {
   // Unique list of hosts
   const uniqueHosts = Array.from(new Set(candidateHosts));
   let result = null;
+  let fromRecord = true;
   let lastError = null;
 
   for (const host of uniqueHosts) {
@@ -268,6 +277,7 @@ window.fetchSupabaseConfig = async function(pin) {
     const hasDefaultConfig = !!(window.DEFAULT_SUPABASE_URL && window.DEFAULT_SUPABASE_ANON_KEY);
 
     if (hasDefaultConfig && isDefaultPin) {
+      fromRecord = false;
       result = {
         success: true,
         config: {
@@ -300,7 +310,7 @@ window.fetchSupabaseConfig = async function(pin) {
   localStorage.setItem('SUPABASE_ANON_KEY', anonKey);
   localStorage.setItem('SUPABASE_CONFIG_NAME', configName);
   localStorage.setItem('SUPABASE_CONFIG_PIN', cleanPin);
-  if (levelupSsoOff(result.config)) localStorage.setItem('SUPABASE_CONFIG_SSO', 'off');
+  if (fromRecord) localStorage.setItem('SUPABASE_CONFIG_SSO', levelupSsoOn(result.config) ? 'on' : 'off');
   else localStorage.removeItem('SUPABASE_CONFIG_SSO');
 
   // Update in-memory window variables & re-initialize client
@@ -661,8 +671,8 @@ window.ensureTeacherProfile = async function(user) {
 // ==========================================
 // Students sign in at the SSO server (window.LEVELUP_SSO_URL) with their school PIN and admission number, plus
 // either class PIN + phone or their own password. Schools without class PINs need only the phone.
-// A school can turn the SSO off for LevelUp in its PIN record; js/studentSso.js then signs in directly to the school's
-// Supabase, for this browser tab only. Otherwise the SSO keeps the session in an HttpOnly cookie shared by Slide
+// The SSO is used only if the school's PIN record turns it on for LevelUp; otherwise js/studentSso.js signs in directly to
+// the school's Supabase, for this browser tab only. With it on, the SSO keeps the session in an HttpOnly cookie shared by Slide
 // Studio, HTML Studio and LevelUp, so a student already signed in there is signed in here. The browser stores no phone and no student record:
 // the profile below lives in memory and is fetched again on every load and window focus.
 // Every student read and write goes through window.levelupAction (student_sso_private.levelup_student_action).
@@ -670,6 +680,7 @@ const LEVELUP_AUTH_SCRIPT = document.currentScript ? document.currentScript.src 
 const LEVELUP_PIN_KEY = 'levelup-school-pin';
 let levelupSsoPromise = null;
 let levelupStudent = null;
+let levelupSignIns = 0; // counts sign-ins, so a slow check that started before one cannot undo it
 let levelupSession = null; // {passwords, mustSetPassword, ...}: set only by schools with class PINs and passwords
 
 // Old builds kept the student record (with phone) in browser storage. Remove it.
@@ -728,11 +739,16 @@ window.choiceStudentAction = window.levelupAction;
 // Ask the SSO who is signed in. Resolves to the student or null; never throws for "signed out".
 window.restoreStudentSession = async function() {
   const before = levelupStudent ? levelupStudent.admission_number : null;
+  const signIns = levelupSignIns;
   try {
     const sso = await levelupSso();
-    levelupSession = await sso.restore();
-    levelupStudent = toStudentProfile(await sso.action('profile'));
+    const session = await sso.restore();
+    const student = toStudentProfile(await sso.action('profile'));
+    if (signIns !== levelupSignIns) return levelupStudent;
+    levelupSession = session;
+    levelupStudent = student;
   } catch (err) {
+    if (signIns !== levelupSignIns) return levelupStudent;
     if (err.status === 401 || err.status === 403 || err.code === 'SIGN_IN_REQUIRED') levelupStudent = null;
     else console.warn('Student sign-in check failed:', err.message);
   }
@@ -759,6 +775,7 @@ window.getRememberedSchoolPin = function() {
 };
 
 async function finishStudentSignIn(session, pin) {
+  levelupSignIns++;
   levelupSession = session;
   try { localStorage.setItem(LEVELUP_PIN_KEY, pin); } catch (e) {}
   levelupStudent = toStudentProfile(await (await levelupSso()).action('profile'));

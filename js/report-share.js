@@ -116,18 +116,17 @@
     });
   }
 
-  // A school with SSO off for LevelUp has no parent links: the shared sign-in server is what opens them.
+  // A school without SSO for LevelUp has no parent links: the shared sign-in server is what opens them.
   const linksOff = () => Boolean(window.parentLinksOff && window.parentLinksOff());
-  const LINKS_OFF = 'Parent links are not available: your school has turned off the shared sign-in for LevelUp.';
+  const LINKS_OFF = 'Parent links are not available: your school does not use the shared sign-in for LevelUp.';
 
   async function share({ resultId, studentName, quizTitle }) {
     const db = window.supabaseClient;
     if (!db) throw new Error('Sign in as a teacher first.');
     if (linksOff()) throw new Error(LINKS_OFF);
-    const saved = schoolPin();
-    const pin = saved || await askPin();
+    const pin = schoolPin() || await askPin();
     if (!pin) return null;
-    if (!saved && window.parentLinksOffForPin && await window.parentLinksOffForPin(pin)) throw new Error(LINKS_OFF);
+    if (window.parentLinksOffForPin && await window.parentLinksOffForPin(pin)) throw new Error(LINKS_OFF);
     const { data, error } = await db.rpc('create_report_share', { p_result_id: resultId });
     if (error) throw new Error(error.message || 'Could not make a parent link.');
     const link = buildLink(pin, data.token);

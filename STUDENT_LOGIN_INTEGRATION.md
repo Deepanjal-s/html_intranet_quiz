@@ -12,11 +12,11 @@ On `login.html` (Student tab) or in the lobby (`index.html`):
 2. **Admission number**.
 3. **Registered phone number**: checked by the SSO against the Ledger's `public.students` (`phone_e164`). It is never stored in the browser.
 
-With the SSO on (the default), the browser sends these to `POST {SSO}/api/auth/login` as `{admission, phone, pin, school}` (`js/studentSso.js`). The SSO sets an HttpOnly session cookie. The browser never sees a token, the student UUID or the phone again.
+With the SSO on for LevelUp, the browser sends these to `POST {SSO}/api/auth/login` as `{admission, phone, pin, school}` (`js/studentSso.js`). The SSO sets an HttpOnly session cookie. The browser never sees a token, the student UUID or the phone again.
 
-## When a school turns the SSO off
+## When the SSO is off (the default)
 
-The PIN record's config JSON can hold `"sso": false` (off for every app) or `"sso": {"levelup": false}` (off for LevelUp). Missing means on.
+The SSO is on only if the PIN record's config JSON holds `"sso": true` (every app) or `"sso": {"levelup": true}` (LevelUp). Missing means off. If the SSO is on but down, LevelUp shows an error; it does not switch to direct sign-in.
 
 - The student uses the same form, but LevelUp signs in directly to the school's own Supabase with its public key. The database still checks the details, limits wrong tries and ends sessions.
 - The session belongs to this browser tab (`sessionStorage`). A new tab, or another app, needs its own sign-in.

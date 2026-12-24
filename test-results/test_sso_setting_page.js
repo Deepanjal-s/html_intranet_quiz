@@ -22,7 +22,8 @@ function check(condition, message) {
 }
 
 // One school whose PIN record has this "sso" setting (undefined: the record has none).
-async function openSchool(browser, sso) {
+// ssoHangs: the shared server accepts requests and never answers.
+async function openSchool(browser, sso, { ssoHangs = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const calls = { pin: 0, sso: [], school: [] };
   let cookie = false;
@@ -45,6 +46,7 @@ async function openSchool(browser, sso) {
     }
     if (url.hostname === 'sso.dev.technikh.com') {
       calls.sso.push({ path: url.pathname, body });
+      if (ssoHangs) return undefined;
       const session = { student: { name: PROFILE.name }, accountKey: 'a', csrfToken: 'c', expiresAt: Date.now() + HOUR, passwords: true, mustSetPassword: false };
       if (url.pathname === '/api/auth/login') { cookie = true; return reply(200, session); }
       if (url.pathname === '/api/auth/logout') { cookie = false; return route.fulfill({ status: 204, headers: cors }); }
@@ -83,7 +85,7 @@ const student = (page) => page.evaluate(async () => (await window.whenStudentRea
 
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}) });
-  for (const [label, sso, off] of [['no setting', undefined, false], ['{"htmlstudio": false}', { htmlstudio: false }, false], ['false', false, true], ['{"levelup": false}', { levelup: false }, true]]) {
+  for (const [label, sso, off] of [['true', true, false], ['{"levelup": true}', { levelup: true }, false], ['no setting', undefined, true], ['false', false, true], ['{"htmlstudio": true}', { htmlstudio: true }, true]]) {
     const { context, calls, live } = await openSchool(browser, sso);
     const page = await context.newPage();
     const errors = [];
@@ -126,14 +128,38 @@ const student = (page) => page.evaluate(async () => (await window.whenStudentRea
       return { share: html.includes('btn-parent-share'), stop: html.includes('btn-parent-unshare'), refused, typed: await window.parentLinksOffForPin('111111') };
     });
     check(shown.share === !off && shown.stop, `[${label}] "Share with parent" is ${off ? 'hidden' : 'shown'}; "Stop sharing" stays`);
-    check(shown.typed === off && /turned off/.test(shown.refused) === off, `[${label}] A parent link is ${off ? 'refused with a reason' : 'allowed'}`);
+    check(shown.typed === off && /does not use/.test(shown.refused) === off, `[${label}] A parent link is ${off ? 'refused with a reason' : 'allowed'}`);
     await page.evaluate(() => window.resetSupabaseConfig());
     check(await page.evaluate(() => window.parentLinksOff()) === false, `[${label}] Resetting DB Config forgets the setting`);
     check(errors.length === 0, `[${label}] No page errors (${errors.join(' | ') || 'none'})`);
     await context.close();
   }
 
-  const { context, calls } = await openSchool(browser, { levelup: false });
+  // The shared server hangs on a new device: "Sign in" must work at once, not reload the page and empty the form.
+  for (const [label, sso] of [['no setting', undefined], ['true', true]]) {
+    const { context, calls } = await openSchool(browser, sso, { ssoHangs: true });
+    const page = await context.newPage();
+    let loads = 0;
+    page.on('load', () => { loads++; });
+    await page.goto(`${SITE}/login.html`);
+    await page.locator('#school-pin').fill('111111');
+    await page.locator('#admission-number').fill('TEST-001');
+    await page.locator('#phone-number').fill('9000000001');
+    await page.locator('#class-pin').fill('100001');
+    await page.locator('#student-submit-btn').click();
+    if (sso === undefined) {
+      await page.waitForURL(`${SITE}/index.html`, { timeout: 15000 });
+      check(await student(page) === PROFILE.name, `[${label}, SSO hangs] The student signs in directly`);
+    } else {
+      await page.waitForTimeout(1000);
+      check(loads === 1 && await page.locator('#admission-number').inputValue() === 'TEST-001' && /Signing in/.test(await page.locator('#student-submit-btn').innerText()),
+        `[${label}, SSO hangs] The form keeps its details and shows "Signing in..."`);
+      check(calls.sso.some((c) => c.path === '/api/auth/login') && calls.school.length === 0, `[${label}, SSO hangs] No switch to direct sign-in`);
+    }
+    await context.close();
+  }
+
+  const { context, calls } = await openSchool(browser, undefined);
   const page = await context.newPage();
   await signIn(page, '000000');
   await page.waitForFunction(() => /didn't work/.test(document.body.innerText), null, { timeout: 15000 });

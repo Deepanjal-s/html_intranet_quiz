@@ -9,10 +9,11 @@ window.addEventListener('DOMContentLoaded', () => {
   }, 50);
 });
 
-document.addEventListener('DOMContentLoaded', async () => {
-  // Check if teacher is already logged in (redirects to dashboard if so)
-  const teacherUser = await window.checkAuth();
-  window.renderHeader(teacherUser);
+document.addEventListener('DOMContentLoaded', () => {
+  // Not awaited, here and for the student check below: until the form's submit handler is set, "Sign in" would only
+  // reload the page and empty the form. Both checks can take over a minute when a server is slow.
+  window.checkAuth().then((teacherUser) => window.renderHeader(teacherUser))
+    .catch((err) => console.warn('Teacher sign-in check failed:', err.message));
 
   let activeRole = 'student'; // 'student' or 'teacher'
   let isSignUp = false;
@@ -76,10 +77,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.location.href = url.origin === window.location.origin ? url.href : 'index.html';
     }, 800);
   }
-  const existingStudent = await window.whenStudentReady();
-  if (existingStudent && activeRole === 'student' && !errorParam) {
-    showAlert('success', `Signed in as ${existingStudent.name} (${existingStudent.admission_number}). Go to the quiz lobby, or sign in below as another student.`);
-  }
+  window.whenStudentReady().then((existingStudent) => {
+    // Never over a message for a sign-in that was started meanwhile.
+    if (existingStudent && activeRole === 'student' && !errorParam && !studentSubmitBtn.disabled && alertBox.classList.contains('hidden')) {
+      showAlert('success', `Signed in as ${existingStudent.name} (${existingStudent.admission_number}). Go to the quiz lobby, or sign in below as another student.`);
+    }
+  });
 
   // Switch Role Handler
   function setRole(role) {
